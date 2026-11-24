@@ -1,4 +1,4 @@
-# 🪱 SocialWorm
+# 🪱 MediaWorm
 
 Agente de IA open source que te ayuda con tus redes sociales: planifica tu contenido, adapta cada posteo a cada red y escribe borradores de respuesta a los comentarios. Nada se publica sin tu OK.
 
