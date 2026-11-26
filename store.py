@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import tempfile
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +41,17 @@ def write_json(path: Path, value) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(value, handle, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    # On Windows the rename is refused while another process or thread has the target open for reading
+    # (the dashboard polling a job's state): that lasts milliseconds, so try again briefly.
+    for attempt in range(50):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 49:
+                os.unlink(tmp)
+                raise
+            time.sleep(0.02)
 
 
 def _merge(defaults: dict, saved: dict) -> dict:
