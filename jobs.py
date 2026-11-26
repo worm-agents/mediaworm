@@ -29,6 +29,7 @@ import lifecycle
 import publisher
 import store
 import tiktok
+import worm
 
 # The state file of each kind, in data/.
 FILES = {
@@ -45,6 +46,10 @@ STARTUP_GRACE = timedelta(minutes=2)
 HEARTBEAT_EVERY = timedelta(minutes=1)
 MAX_SILENCE = timedelta(minutes=20)
 STALE_MESSAGE = "El proceso se cortó antes de terminar."
+# What the worm is doing while each kind runs, and what that work needs (see worm.NEEDS).
+WORM_STATE = {"create": "creando", "metrics": "midiendo", "publish": "publicando", "rehearse": "publicando"}
+FAILED = {"create": "No pude armar un video", "metrics": "No pude leer las métricas", "publish": "No pude publicar",
+          "rehearse": "No pude ensayar la subida"}
 
 
 class JobBusy(RuntimeError):
@@ -132,12 +137,21 @@ def _create(args: list[str], studio: tiktok.Studio, progress: Callable[..., None
     topics: list[str] = []
     errors: list[str] = []
     last = None
+    def report(stage: str, done: str | None = None) -> None:
+        if done:
+            worm.log(done)
+        worm.set_state("creando", stage=stage)
+        progress(stage=stage)
+
     for _ in range(count):
         try:
-            last = create.create_auto()
+            last = create.create_auto(report=report)
             topics.append(last["topic"])
+            worm.log(f"Armé «{last['topic']}» y quedó en la cola", kind="creado", post_id=last["id"])
+            worm.clear_problem("claude")
         except Exception as exc:  # noqa: BLE001 - the dashboard shows whatever went wrong
             errors.append(str(exc)[:400])
+            _worm_failed("create", str(exc), FAILED["create"])
         progress(done=len(topics), failed=len(errors), topics=topics, errors=errors)
     if not topics:
         raise RuntimeError(" | ".join(errors)[:400])
@@ -180,6 +194,32 @@ def _summary(kind: str, result: dict) -> dict:
     return {"message": result.get("message", "")} if result else {}
 
 
+# ---------- telling the worm ----------
+
+def _worm_failed(kind: str, error: str, what: str, post_id: str | None = None) -> None:
+    """A blocking error becomes the worm's problem; any other is just logged (the next try may work)."""
+    fix = worm.blocking(error)
+    if fix:
+        worm.problem(fix[0], needs=fix[1])
+    else:
+        worm.log(f"{what}: {error[:300]}", kind="error", post_id=post_id)
+
+
+def _worm_finished(kind: str, result) -> None:
+    if kind == "metrics":
+        worm.log(f"Leí las métricas de {result['read']} publicaciones", kind="medido")
+        worm.clear_problem("chrome")
+    elif kind == "publish":
+        if result["status"] == "publicado":
+            worm.log(f"Publiqué «{result['topic']}»", kind="publicado", post_id=result["id"])
+            worm.clear_problem("chrome")
+        else:
+            _worm_failed(kind, result.get("last_error") or "falló", f"No pude publicar «{result['topic']}»", result["id"])
+    elif kind == "rehearse":
+        worm.log(f"Ensayé la subida de «{result.get('topic', '')}»".replace(" «»", ""), kind="info")
+        worm.clear_problem("chrome")
+
+
 # ---------- running ----------
 
 def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME):
@@ -204,6 +244,8 @@ def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME):
             progress()
 
     threading.Thread(target=beat, daemon=True).start()
+    worm.set_state(WORM_STATE[kind], stage="tema" if kind == "create" else None,
+                   post_id=args[0] if kind in ("publish", "rehearse") else None)
 
     def finish(state: dict) -> None:
         with lock:
@@ -214,7 +256,12 @@ def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME):
         result = _work(kind, list(args), studio, progress)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded for the dashboard, then raised
         finish({**job, "state": "error", "finished": store.now(), "message": str(exc)[:400]})
+        if kind != "create":  # create already told the worm about each failed video
+            _worm_failed(kind, str(exc), FAILED[kind], args[0] if args else None)
+        worm.rest()
         raise
+    _worm_finished(kind, result)
+    worm.rest()
     # A batch of videos that partly failed says so in its message.
     finish({**job, "state": "done", "finished": store.now(),
             "message": " | ".join(job.get("errors") or [])[:400], **_summary(kind, result)})

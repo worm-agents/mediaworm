@@ -18,6 +18,7 @@ import lifecycle
 import settings
 import store
 import tiktok
+import worm
 
 STATE = store.DATA / "automatizacion.json"
 TASK_NAME = "MediaWorm - Automatizacion"
@@ -32,11 +33,12 @@ DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 # ---------- state ----------
 
 def load_state() -> dict:
+    """Which publishing times were served and which are being retried. What happened goes to the worm's log."""
     if not STATE.exists():
-        return {"done_slots": {}, "events": [], "retries": {}}
+        return {"done_slots": {}, "retries": {}}
     state = json.loads(STATE.read_text(encoding="utf-8"))
+    state.pop("events", None)  # older files kept the activity here; it lives in worm.py now
     state.setdefault("done_slots", {})
-    state.setdefault("events", [])
     state.setdefault("retries", {})
     return state
 
@@ -45,12 +47,7 @@ def save_state(state: dict) -> None:
     cutoff = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")
     state["done_slots"] = {k: v for k, v in state["done_slots"].items() if k >= cutoff}
     state["retries"] = {k: v for k, v in state.get("retries", {}).items() if k >= cutoff}
-    state["events"] = state["events"][-50:]
     store.write_json(STATE, state)
-
-
-def event(state: dict, message: str) -> None:
-    state["events"].append({"at": store.now(), "message": message})
 
 
 # ---------- schedule ----------
@@ -96,6 +93,21 @@ def upcoming_slots(now: datetime, auto: dict, count: int, done: dict | None = No
     return slots
 
 
+def next_step(now: datetime | None = None) -> dict | None:
+    """The next publishing time and the post that goes out then: {"at", "post_id", "topic"}; post_id is None
+    when the queue is empty. None when the worm is paused or has no publishing times."""
+    config = store.load_config()
+    auto = config["worm"]
+    if auto["paused"] or not auto["times"]:
+        return None
+    slots = upcoming_slots(now or datetime.now(), auto, 1, load_state()["done_slots"])
+    if not slots:
+        return None
+    ready = lifecycle.queue(store.list_posts())
+    post = ready[0] if ready else None
+    return {"at": slots[0].isoformat(timespec="minutes"), "post_id": post and post["id"], "topic": post and post["topic"]}
+
+
 # ---------- sounds ----------
 
 def last_used(posts: list[dict]) -> dict[str, str]:
@@ -132,6 +144,8 @@ def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> 
     config = store.load_config()
     auto = config["worm"]
     if auto["paused"]:
+        if worm.current()["state"] in ("durmiendo", "con_problema"):
+            worm.set_state("pausado")
         return "gusano en pausa"
     released = jobs.release_stuck_publishing()
     posts = store.list_posts()
@@ -141,7 +155,8 @@ def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> 
     state = load_state()
     state["last_tick"] = store.now()
     for post in released:
-        event(state, f"«{post['topic']}» quedó en «Publicando…» porque el proceso se cortó: pasó a Para revisar")
+        worm.log(f"«{post['topic']}» quedó a medio publicar porque el proceso se cortó: lo dejé para revisar",
+                 kind="error", post_id=post["id"])
 
     slot = due_slot(now, auto, state["done_slots"])
     retry = state["retries"].get(slot_key(slot), {}) if slot is not None else {}
@@ -152,7 +167,7 @@ def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> 
         ready = lifecycle.queue(posts)
         if not ready:
             state["done_slots"][slot_key(slot)] = None
-            event(state, f"{slot_key(slot)}: no había publicaciones listas en la cola")
+            worm.log(f"Llegó el horario de las {slot:%H:%M} y no tenía ningún video listo", kind="error")
             save_state(state)
             return "cola vacía"
         post = ready[0]
@@ -164,19 +179,16 @@ def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> 
         result = jobs.run("publish", post["id"], studio=studio)
         state = load_state()
         key = slot_key(slot)
-        message = f"{key}: «{post['topic']}» → {lifecycle.label(result)}"
         if result["status"] != "publicado":
             attempts = state["retries"].get(key, {}).get("count", 0) + 1
             retry_at = now + RETRY_EVERY
-            reason = result.get("last_error") or "falló"
             if attempts < MAX_SLOT_ATTEMPTS and retry_at <= slot + GRACE:
                 # Free the slot so a later run tries again (the same post, since it went back to the queue).
                 state["done_slots"].pop(key, None)
                 state["retries"][key] = {"count": attempts, "next": retry_at.isoformat(timespec="seconds")}
-                message += f": {reason} Reintento a las {retry_at:%H:%M}."
+                worm.log(f"Vuelvo a intentar con «{post['topic']}» a las {retry_at:%H:%M}", post_id=post["id"])
             else:
-                message += f": {reason} No se reintenta más en este horario."
-        event(state, message)
+                worm.log(f"No intento más publicar en el horario de las {slot:%H:%M}", kind="error", post_id=post["id"])
         save_state(state)
         return result["status"]
 
@@ -188,9 +200,8 @@ def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> 
         if job["state"] != "running" and stale:
             try:
                 jobs.run("metrics", studio=studio)
-                event(state, "Métricas actualizadas")
-            except Exception as exc:  # noqa: BLE001
-                event(state, f"No se pudieron leer las métricas: {exc}")
+            except Exception:  # noqa: BLE001 - the job already told the worm
+                pass
             save_state(state)
             return "métricas"
     save_state(state)

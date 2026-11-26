@@ -17,6 +17,7 @@ import render  # noqa: E402
 import settings  # noqa: E402
 import store  # noqa: E402
 import tiktok  # noqa: E402
+import worm  # noqa: E402
 import writer  # noqa: E402
 
 
@@ -42,6 +43,8 @@ def tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "METRICS_HISTORY", tmp_path / "data" / "metricas.jsonl")
     # The automation state file is bound to the real data/ at import time.
     monkeypatch.setattr(automation, "STATE", tmp_path / "data" / "automatizacion.json")
+    monkeypatch.setattr(worm, "STATE", tmp_path / "data" / "gusano.json")
+    monkeypatch.setattr(worm, "ACTIVITY", tmp_path / "data" / "actividad.jsonl")
     return tmp_path
 
 
@@ -560,7 +563,7 @@ def test_create_job_reports_progress_and_partial_failures(tmp_store, monkeypatch
     seen = []
     outcomes = iter([ValueError("No hay fotos"), {"id": "p1", "topic": "Uno"}, {"id": "p2", "topic": "Dos"}])
 
-    def fake_create_auto():
+    def fake_create_auto(report=None):
         seen.append(jobs.status("create"))  # what the dashboard sees while it runs
         outcome = next(outcomes)
         if isinstance(outcome, Exception):
@@ -577,7 +580,7 @@ def test_create_job_reports_progress_and_partial_failures(tmp_store, monkeypatch
 
 
 def test_create_job_fails_when_no_video_was_made(tmp_store, monkeypatch):
-    monkeypatch.setattr(create, "create_auto", lambda: (_ for _ in ()).throw(ValueError("Sin fotos")))
+    monkeypatch.setattr(create, "create_auto", lambda report=None: (_ for _ in ()).throw(ValueError("Sin fotos")))
     with pytest.raises(RuntimeError):
         jobs.run("create", "2")
     job = jobs.status("create")
@@ -669,3 +672,92 @@ def test_running_job_keeps_reporting_while_it_works(tmp_store, monkeypatch):
     jobs.run("metrics", studio=SlowStudio())
     assert beats, "the heartbeat didn't move while the job was working"
     assert jobs.status("metrics")["state"] == "done"
+
+
+# ---------- the worm's state and activity ----------
+
+def test_activity_log_is_newest_first_and_trimmed(tmp_store, monkeypatch):
+    assert worm.recent() == []
+    for i in range(5):
+        worm.log(f"Hice {i}", post_id="p" if i == 4 else None)
+    assert [e["message"] for e in worm.recent(2)] == ["Hice 4", "Hice 3"] and worm.recent(1)[0]["post_id"] == "p"
+    monkeypatch.setattr(worm, "MAX_BYTES", 300)
+    monkeypatch.setattr(worm, "KEEP_ENTRIES", 3)
+    worm.log("Hice 5")
+    assert [e["message"] for e in worm.recent()] == ["Hice 5", "Hice 4", "Hice 3"]
+
+
+def test_worm_state_and_stages(tmp_store):
+    assert worm.current()["state"] == "durmiendo" and worm.current()["problem"] is None
+    worm.set_state("creando", stage="fotos")
+    assert (worm.current()["state"], worm.current()["stage"]) == ("creando", "fotos")
+    with pytest.raises(ValueError):
+        worm.set_state("bailando")
+    with pytest.raises(ValueError):
+        worm.set_state("con_problema")  # only problem() puts it there
+    assert worm.rest()["state"] == "pausado"  # a new install starts paused
+    config = store.load_config()
+    config["worm"]["paused"] = False
+    store.save_config(config)
+    assert worm.rest()["state"] == "durmiendo"
+
+
+def test_a_problem_sticks_until_the_work_it_blocked_works(tmp_store):
+    worm.problem("Abrí Chrome (con la extensión Claude in Chrome prendida).", needs="chrome")
+    worm.problem("Abrí Chrome (con la extensión Claude in Chrome prendida).", needs="chrome")  # logged once
+    assert worm.current()["state"] == "con_problema"
+    assert [e["kind"] for e in worm.recent()] == ["problema"]
+    worm.set_state("creando", stage="tema")  # it keeps working on what it can
+    assert worm.current()["state"] == "creando" and worm.current()["problem"]["needs"] == "chrome"
+    worm.set_state("durmiendo")
+    assert worm.current()["state"] == "con_problema"
+    worm.clear_problem("claude")  # making a video doesn't prove Chrome is back
+    assert worm.current()["problem"] is not None
+    worm.clear_problem("chrome")
+    assert worm.current()["state"] == "durmiendo" and worm.current()["problem"] is None
+    assert worm.recent(1)[0]["kind"] == "arreglado"
+
+
+def test_blocking_errors_get_an_actionable_message():
+    assert worm.blocking("Chrome no conectado.") == ("Abrí Chrome (con la extensión Claude in Chrome prendida).", "chrome")
+    assert worm.blocking("Apareció un pedido de inicio de sesión de TikTok")[1] == "chrome"
+    assert worm.blocking("Claude devolvió un error: Claude AI usage limit reached|1764000000")[1] == "claude"
+    assert worm.blocking("No se encontró el CLI `claude` en el PATH. Instalá Claude Code e iniciá sesión.")[1] == "claude"
+    assert worm.blocking("No apareció el sonido.") is None
+
+
+def test_create_job_reports_its_stages_to_the_worm(fake_claude_and_render, monkeypatch):
+    answers, _ = fake_claude_and_render
+    answers[id(writer.IDEA_SCHEMA)] = {"topic": "Marco Aurelio", "images": ["a.jpg", "b.jpg"], "notes": ""}
+    stages = []
+    real = worm.set_state
+    monkeypatch.setattr(worm, "set_state", lambda state, **kw: stages.append((state, kw.get("stage"))) or real(state, **kw))
+    post = jobs.run("create")
+    assert stages[:5] == [("creando", "tema"), ("creando", "tema"), ("creando", "fotos"), ("creando", "texto"),
+                          ("creando", "texto")]
+    assert ("creando", "slides") in stages and worm.current()["state"] == "pausado"
+    said = [e["message"] for e in reversed(worm.recent())]
+    assert said == ["Elegí el tema «Marco Aurelio»", "Elegí 2 fotos de la biblioteca", "Escribí los textos de «Marco Aurelio»",
+                    "Armé «Marco Aurelio» y quedó en la cola"]
+    assert worm.recent(1)[0]["post_id"] == post["id"] and jobs.status("create")["stage"] == "slides"
+
+
+def test_publish_job_with_chrome_closed_leaves_a_problem_that_a_publish_clears(tmp_store):
+    scheduled_at_noon()  # not paused: a paused worm rests as «pausado», with the problem still recorded
+    post = ready_post("Uno")
+    jobs.run("publish", post["id"], studio=tiktok.FakeStudio(uploads=[tiktok.TikTokError("Chrome no conectado.")]))
+    now = worm.current()
+    assert now["state"] == "con_problema" and now["problem"]["message"].startswith("Abrí Chrome")
+    lifecycle.start_publishing(post["id"])
+    jobs.run("publish", post["id"], studio=tiktok.FakeStudio())
+    assert worm.current()["problem"] is None
+    assert [e["kind"] for e in worm.recent(3)] == ["arreglado", "publicado", "problema"]
+
+
+def test_paused_tick_puts_the_worm_to_pause_and_next_step_says_what_comes(tmp_store):
+    assert automation.tick(datetime(2026, 11, 25, 9, 0)) == "gusano en pausa"
+    assert worm.current()["state"] == "pausado" and automation.next_step() is None
+    scheduled_at_noon()
+    assert automation.next_step(datetime(2026, 11, 25, 9, 0)) == {"at": "2026-11-25T12:00", "post_id": None, "topic": None}
+    post = ready_post("Uno")
+    assert automation.next_step(datetime(2026, 11, 25, 13, 0))["post_id"] == post["id"]

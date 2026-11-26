@@ -23,13 +23,14 @@ import render
 import settings
 import store
 import tiktok
+import worm
 import writer
 
 # Streamlit re-runs this file but caches imported modules for the whole process; reload the ones edited on
 # disk. The file date is kept on the module itself (not per browser session), and a module without one is
 # reloaded once, since it may have been imported before this check existed.
-for _module in (deck_mod, settings, store, lifecycle, llm, tiktok, pinterest, render, writer, create, publisher, jobs,
-                automation):
+for _module in (deck_mod, settings, store, lifecycle, llm, tiktok, pinterest, render, writer, worm, create, publisher,
+                jobs, automation):
     _mtime = Path(_module.__file__).stat().st_mtime
     if getattr(_module, "_mw_mtime", None) != _mtime:
         importlib.reload(_module)
@@ -486,7 +487,7 @@ def page_posts() -> None:
 
     with st.expander("Actividad de la automatización"):
         st.caption(f"Última revisión: {when(state.get('last_tick')) or 'nunca'}")
-        for entry in reversed(state["events"][-20:]):
+        for entry in worm.recent(20):
             st.markdown(f"<span class='mw-muted'>{when(entry['at'])}</span> — {entry['message']}", unsafe_allow_html=True)
 
 
