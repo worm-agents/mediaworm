@@ -1,20 +1,29 @@
-"""Automatic publishing: a queue of ready posts goes out at set times, rotating TikTok sounds.
+"""The worm's pass: a Windows scheduled task (install_task.ps1) runs `pythonw automation.py` every
+`worm.pass_every_minutes`. Unless the worm is paused, each pass does the first thing that's due:
 
-A Windows scheduled task (install_task.ps1) runs `pythonw automation.py` every 10 minutes. Each run
-publishes at most one post (the oldest ready one) if a publishing time has come, or refreshes the
-metrics when they are stale. Nothing happens while the worm is paused.
+1. publish the oldest ready post, if a publishing time has come (with GRACE and retries);
+2. otherwise, if fewer posts are ready than the buffer (colchón), make one: topic, pictures, text, slides;
+3. otherwise, sync the Pinterest boards not synced today;
+4. otherwise, read the metrics if they are stale.
+
+What it does goes to the worm's state and activity log (worm.py). A failure doesn't stop the worm: a failed
+creation waits CREATE_RETRY and the pass goes on with the next step. Passes never overlap (pass_lock).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import random
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import jobs
 import lifecycle
+import photos
+import pinterest
 import settings
 import store
 import tiktok
@@ -27,6 +36,11 @@ GRACE = timedelta(hours=2)
 # A publishing time whose post failed (Chrome closed, usage limit…) is tried again this often, within GRACE.
 RETRY_EVERY = timedelta(minutes=20)
 MAX_SLOT_ATTEMPTS = 4
+# After a creation fails (no pictures, Claude's limit...), the next try waits this long.
+CREATE_RETRY = timedelta(minutes=30)
+LOCK = store.DATA / "pasada.lock"
+# A lock older than this belongs to a pass that hung (the task stops a run after 50 minutes).
+LOCK_STALE = timedelta(hours=1)
 DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 
 
@@ -137,13 +151,47 @@ def next_sound(config: dict, posts: list[dict], rng: random.Random | None = None
     return min(options, key=lambda s: used.get(s["name"], ""))
 
 
-# ---------- the scheduled run ----------
+# ---------- the pass ----------
 
-def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> str:
-    """One scheduled run: publishes the next post if a time has come, or refreshes stale metrics."""
+@contextmanager
+def pass_lock():
+    """Yields True if this pass got the lock, False if another one is running. A lock left by a pass that died
+    (its process is gone, or it's older than LOCK_STALE) is taken over."""
+    store.DATA.mkdir(parents=True, exist_ok=True)
+    try:
+        held = json.loads(LOCK.read_text(encoding="utf-8"))
+        since = datetime.fromisoformat(held["at"]).replace(tzinfo=None)
+        if not jobs.process_alive(held["pid"]) or since < datetime.now() - LOCK_STALE:
+            LOCK.unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError):
+        LOCK.unlink(missing_ok=True)  # unreadable: left half-written by a pass that died
+    try:
+        fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        yield False
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump({"pid": os.getpid(), "at": store.now()}, handle)
+    try:
+        yield True
+    finally:
+        LOCK.unlink(missing_ok=True)
+
+
+def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME,
+         finder: pinterest.Finder = pinterest.CHROME) -> str:
+    """One pass of the worm (see the module docstring). Returns what it did, for the log."""
+    with pass_lock() as mine:
+        if not mine:
+            return "hay otra pasada en curso"
+        return _pass(now or datetime.now(), studio, finder)
+
+
+def _pass(now: datetime, studio: tiktok.Studio, finder: pinterest.Finder) -> str:
     config = store.load_config()
-    auto = config["worm"]
-    if auto["paused"]:
+    if config["worm"]["paused"]:
         if worm.current()["state"] in ("durmiendo", "con_problema"):
             worm.set_state("pausado")
         return "gusano en pausa"
@@ -151,61 +199,105 @@ def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> 
     posts = store.list_posts()
     if lifecycle.publishing(posts):
         return "hay una publicación en curso"
-    now = now or datetime.now()
     state = load_state()
     state["last_tick"] = store.now()
+    save_state(state)
     for post in released:
         worm.log(f"«{post['topic']}» quedó a medio publicar porque el proceso se cortó: lo dejé para revisar",
                  kind="error", post_id=post["id"])
 
-    slot = due_slot(now, auto, state["done_slots"])
-    retry = state["retries"].get(slot_key(slot), {}) if slot is not None else {}
-    if retry and now < datetime.fromisoformat(retry["next"]):
-        save_state(state)
-        return f"reintento a las {retry['next'][11:16]}"
-    if slot is not None:
-        ready = lifecycle.queue(posts)
-        if not ready:
-            state["done_slots"][slot_key(slot)] = None
-            worm.log(f"Llegó el horario de las {slot:%H:%M} y no tenía ningún video listo", kind="error")
-            save_state(state)
-            return "cola vacía"
-        post = ready[0]
-        sound = next_sound(config, posts)
-        # Mark the slot first: if the run is cut halfway, the next one won't publish twice.
-        state["done_slots"][slot_key(slot)] = post["id"]
-        save_state(state)
-        lifecycle.start_publishing(post["id"], sound=sound, reason=f"Publicación automática del horario {slot_key(slot)}")
-        result = jobs.run("publish", post["id"], studio=studio)
-        state = load_state()
-        key = slot_key(slot)
-        if result["status"] != "publicado":
-            attempts = state["retries"].get(key, {}).get("count", 0) + 1
-            retry_at = now + RETRY_EVERY
-            if attempts < MAX_SLOT_ATTEMPTS and retry_at <= slot + GRACE:
-                # Free the slot so a later run tries again (the same post, since it went back to the queue).
-                state["done_slots"].pop(key, None)
-                state["retries"][key] = {"count": attempts, "next": retry_at.isoformat(timespec="seconds")}
-                worm.log(f"Vuelvo a intentar con «{post['topic']}» a las {retry_at:%H:%M}", post_id=post["id"])
-            else:
-                worm.log(f"No intento más publicar en el horario de las {slot:%H:%M}", kind="error", post_id=post["id"])
-        save_state(state)
-        return result["status"]
+    did = _publish_step(now, config, posts, studio)
+    if did is None:
+        did = _create_step(now, config, posts, finder)
+    if did is None:
+        did = _sync_step(now, config, finder)
+    if did is None:
+        did = _metrics_step(now, config, studio)
+    worm.rest()
+    return did or "nada para hacer"
 
-    hours = float(auto.get("metrics_every_hours") or 0)
-    if hours > 0:
-        job = jobs.status("metrics")
-        last = job.get("finished") or job.get("started")
-        stale = not last or datetime.fromisoformat(last).replace(tzinfo=None) < now - timedelta(hours=hours)
-        if job["state"] != "running" and stale:
-            try:
-                jobs.run("metrics", studio=studio)
-            except Exception:  # noqa: BLE001 - the job already told the worm
-                pass
-            save_state(state)
-            return "métricas"
+
+def _publish_step(now: datetime, config: dict, posts: list[dict], studio: tiktok.Studio) -> str | None:
+    """Publishes the oldest ready post if a publishing time has come. While a failed time waits for its retry,
+    nothing else runs: publishing comes first."""
+    state = load_state()
+    slot = due_slot(now, config["worm"], state["done_slots"])
+    if slot is None:
+        return None
+    key = slot_key(slot)
+    retry = state["retries"].get(key, {})
+    if retry and now < datetime.fromisoformat(retry["next"]):
+        return f"reintento a las {retry['next'][11:16]}"
+    ready = lifecycle.queue(posts)
+    if not ready:
+        state["done_slots"][key] = None
+        worm.log(f"Llegó el horario de las {slot:%H:%M} y no tenía ningún video listo", kind="error")
+        save_state(state)
+        return "cola vacía"
+    post = ready[0]
+    # Mark the slot first: if the run is cut halfway, the next one won't publish twice.
+    state["done_slots"][key] = post["id"]
     save_state(state)
-    return "nada para hacer"
+    lifecycle.start_publishing(post["id"], sound=next_sound(config, posts),
+                               reason=f"Publicación automática del horario {key}")
+    result = jobs.run("publish", post["id"], studio=studio)
+    state = load_state()
+    if result["status"] != "publicado":
+        attempts = state["retries"].get(key, {}).get("count", 0) + 1
+        retry_at = now + RETRY_EVERY
+        if attempts < MAX_SLOT_ATTEMPTS and retry_at <= slot + GRACE:
+            # Free the slot so a later run tries again (the same post, since it went back to the queue).
+            state["done_slots"].pop(key, None)
+            state["retries"][key] = {"count": attempts, "next": retry_at.isoformat(timespec="seconds")}
+            worm.log(f"Vuelvo a intentar con «{post['topic']}» a las {retry_at:%H:%M}", post_id=post["id"])
+        else:
+            worm.log(f"No intento más publicar en el horario de las {slot:%H:%M}", kind="error", post_id=post["id"])
+    save_state(state)
+    return result["status"]
+
+
+def _create_step(now: datetime, config: dict, posts: list[dict], finder: pinterest.Finder) -> str | None:
+    """Makes one post if the queue has fewer ready posts than the buffer. After a failure, waits CREATE_RETRY."""
+    if len(lifecycle.queue(posts)) >= config["worm"]["buffer"] or jobs.running("create"):
+        return None
+    wait = load_state().get("create_retry_at")
+    if wait and now < datetime.fromisoformat(wait):
+        return None
+    try:
+        jobs.run("create", finder=finder)
+    except Exception:  # noqa: BLE001 - the job already told the worm what went wrong
+        state = load_state()
+        state["create_retry_at"] = (now + CREATE_RETRY).isoformat(timespec="seconds")
+        save_state(state)
+        return None  # go on with what can still be done
+    state = load_state()
+    state.pop("create_retry_at", None)
+    save_state(state)
+    return "creado"
+
+
+def _sync_step(now: datetime, config: dict, finder: pinterest.Finder) -> str | None:
+    if not photos.boards_due(config, now):
+        return None
+    worm.set_state("buscando")
+    photos.sync_boards(config, finder, now)
+    return "tableros"
+
+
+def _metrics_step(now: datetime, config: dict, studio: tiktok.Studio) -> str | None:
+    hours = config["worm"]["metrics_every_hours"]
+    if hours <= 0:
+        return None
+    job = jobs.status("metrics")
+    last = job.get("finished") or job.get("started")
+    stale = not last or datetime.fromisoformat(last).replace(tzinfo=None) < now - timedelta(hours=hours)
+    if job["state"] == "running" or not stale:
+        return None
+    try:
+        jobs.run("metrics", studio=studio)
+    except Exception:  # noqa: BLE001 - the job already told the worm
+        pass
+    return "métricas"
 
 
 # ---------- the Windows task ----------
@@ -217,8 +309,11 @@ def task_installed() -> bool:
 
 
 def install_task() -> str:
+    """Creates (or recreates) the task with the configured pass frequency: call it again when that changes."""
     script = store.ROOT / "install_task.ps1"
-    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+    minutes = store.load_config()["worm"]["pass_every_minutes"]
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                           "-Minutes", str(minutes)],
                           capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode != 0:
         raise RuntimeError((done.stderr or done.stdout).strip()[:400])

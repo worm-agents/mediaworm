@@ -392,7 +392,7 @@ def page_posts() -> None:
     with st.container(border=True):
         t1, t2 = st.columns([3, 1])
         t1.markdown("**Tarea de Windows** — "
-                    + ("instalada: revisa la cola cada 10 minutos mientras tu sesión está abierta."
+                    + (f"instalada: el gusano hace una pasada cada {auto['pass_every_minutes']} minutos mientras tu sesión está abierta."
                        if installed else "no instalada. Sin ella no se publica nada solo."))
         if installed:
             if t2.button("Quitar tarea", width="stretch"):

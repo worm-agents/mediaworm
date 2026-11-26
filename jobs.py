@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Callable
 
 import lifecycle
+import pinterest
 import publisher
 import store
 import tiktok
@@ -71,7 +72,7 @@ def _when(text: str | None) -> datetime | None:
         return None
 
 
-def _alive(pid: int) -> bool:
+def process_alive(pid: int) -> bool:
     """Whether a process with this id is running. On Windows os.kill(pid, 0) would kill it, so ask the system."""
     if os.name == "nt":
         import ctypes
@@ -101,7 +102,7 @@ def is_stale(job: dict, now: datetime | None = None) -> bool:
         return True
     silent = now - beat
     if job.get("pid"):
-        if not _alive(job["pid"]):
+        if not process_alive(job["pid"]):
             return True
     elif silent > STARTUP_GRACE:
         return True
@@ -129,7 +130,7 @@ def running(kind: str, now: datetime | None = None) -> bool:
 
 # ---------- what each kind does ----------
 
-def _create(args: list[str], studio: tiktok.Studio, progress: Callable[..., None]) -> dict:
+def _create(args: list[str], finder: pinterest.Finder, progress: Callable[..., None]) -> dict:
     """Runs create.create_auto `count` times in a row (each one sees the topics of the previous ones).
     A failed video doesn't stop the rest; the job fails only if none was made."""
     import create
@@ -145,7 +146,7 @@ def _create(args: list[str], studio: tiktok.Studio, progress: Callable[..., None
 
     for _ in range(count):
         try:
-            last = create.create_auto(report=report)
+            last = create.create_auto(report=report, finder=finder)
             topics.append(last["topic"])
             worm.log(f"Armé «{last['topic']}» y quedó en la cola", kind="creado", post_id=last["id"])
             worm.clear_problem("claude")
@@ -171,9 +172,10 @@ def _initial(kind: str, args: list[str]) -> dict:
     return {}
 
 
-def _work(kind: str, args: list[str], studio: tiktok.Studio, progress: Callable[..., None]):
+def _work(kind: str, args: list[str], studio: tiktok.Studio, finder: pinterest.Finder,
+          progress: Callable[..., None]):
     if kind == "create":
-        return _create(args, studio, progress)
+        return _create(args, finder, progress)
     if kind == "metrics":
         return publisher.refresh_metrics(studio)
     if kind == "publish":
@@ -222,7 +224,7 @@ def _worm_finished(kind: str, result) -> None:
 
 # ---------- running ----------
 
-def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME):
+def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME, finder: pinterest.Finder = pinterest.CHROME):
     """Does the job in this process, keeping its state file up to date. Returns what the job returns (the post,
     the metrics summary…) and re-raises its error after recording it."""
     file = path(kind)
@@ -253,7 +255,7 @@ def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME):
             store.write_json(file, state)
 
     try:
-        result = _work(kind, list(args), studio, progress)
+        result = _work(kind, list(args), studio, finder, progress)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded for the dashboard, then raised
         finish({**job, "state": "error", "finished": store.now(), "message": str(exc)[:400]})
         if kind != "create":  # create already told the worm about each failed video

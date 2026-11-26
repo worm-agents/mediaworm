@@ -9,7 +9,7 @@ The app only reads these; the worm's work (jobs.py, automation.py) writes them.
     recent(n)                                      the last n log entries, newest first
 
 States: durmiendo (waiting for the next thing to do), creando (with a stage: tema, fotos, texto, slides),
-publicando, midiendo, pausado, con_problema. A problem doesn't interrupt the work: while the worm is busy the
+buscando (syncing Pinterest boards), publicando, midiendo, pausado, con_problema. A problem doesn't interrupt the work: while the worm is busy the
 state says what it does; when it rests with a problem pending, it rests as con_problema.
 """
 
@@ -22,7 +22,7 @@ import store
 
 STATE = store.DATA / "gusano.json"
 ACTIVITY = store.DATA / "actividad.jsonl"
-STATES = ("durmiendo", "creando", "publicando", "midiendo", "pausado", "con_problema")
+STATES = ("durmiendo", "creando", "buscando", "publicando", "midiendo", "pausado", "con_problema")
 STAGES = ("tema", "fotos", "texto", "slides")
 # The log is trimmed to its last KEEP_ENTRIES when it grows past MAX_BYTES.
 MAX_BYTES = 256 * 1024

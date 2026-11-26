@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -47,6 +48,10 @@ def tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(worm, "STATE", tmp_path / "data" / "gusano.json")
     monkeypatch.setattr(worm, "ACTIVITY", tmp_path / "data" / "actividad.jsonl")
     monkeypatch.setattr(photos, "INDEX", tmp_path / "data" / "fotos.json")
+    monkeypatch.setattr(automation, "LOCK", tmp_path / "data" / "pasada.lock")
+    # Never the real Claude, Chrome or Pinterest: a test that needs them fakes them.
+    monkeypatch.setattr(writer.llm, "_run", lambda *a, **k: pytest.fail("the real Claude was called"))
+    monkeypatch.setattr(pinterest, "save_from_url", lambda *a, **k: pytest.fail("the real Pinterest was called"))
     return tmp_path
 
 
@@ -599,7 +604,7 @@ def test_create_job_reports_progress_and_partial_failures(tmp_store, monkeypatch
     seen = []
     outcomes = iter([ValueError("No hay fotos"), {"id": "p1", "topic": "Uno"}, {"id": "p2", "topic": "Dos"}])
 
-    def fake_create_auto(report=None):
+    def fake_create_auto(report=None, finder=None):
         seen.append(jobs.status("create"))  # what the dashboard sees while it runs
         outcome = next(outcomes)
         if isinstance(outcome, Exception):
@@ -616,7 +621,7 @@ def test_create_job_reports_progress_and_partial_failures(tmp_store, monkeypatch
 
 
 def test_create_job_fails_when_no_video_was_made(tmp_store, monkeypatch):
-    monkeypatch.setattr(create, "create_auto", lambda report=None: (_ for _ in ()).throw(ValueError("Sin fotos")))
+    monkeypatch.setattr(create, "create_auto", lambda report=None, finder=None: (_ for _ in ()).throw(ValueError("Sin fotos")))
     with pytest.raises(RuntimeError):
         jobs.run("create", "2")
     job = jobs.status("create")
@@ -850,8 +855,10 @@ def test_a_board_that_fails_is_retried_and_the_others_go_on(downloads):
     config = photo_config(boards=[bad, good])
     finder = pinterest.FakePinterest(boards={bad: pinterest.PinterestError("Captcha"),
                                              good: [pin(1), pin(2, image="https://i.pinimg.com/roto.jpg")]})
-    assert photos.sync_boards(config, finder, datetime(2026, 11, 23), downloads) == 2  # the pin page as fallback
-    assert photos.boards_due(config, datetime(2026, 11, 23, 1)) == [bad]
+    now = datetime.now()
+    assert photos.sync_boards(config, finder, now, downloads) == 2  # the pin page as fallback
+    assert photos.boards_due(config, now + timedelta(minutes=10)) == []  # not on every pass
+    assert photos.boards_due(config, now + photos.RETRY_EVERY + timedelta(minutes=1)) == [bad]
     assert any("No pude leer el tablero" in e["message"] for e in worm.recent())
 
 
@@ -916,3 +923,97 @@ def test_create_auto_with_search_on_needs_no_library(fake_claude_and_render, mon
                               finder=pinterest.FakePinterest(searches=[[pin(i) for i in range(1, 6)]]))
     assert [s["image"] for s in post["deck"]["slides"]][:2] == ["pin-1.jpg", "pin-2.jpg"]
     assert said[1] == "Busqué en Pinterest y bajé 5 fotos"
+
+
+
+# ---------- the worm's pass, end to end ----------
+
+@pytest.fixture
+def running_worm(fake_claude_and_render):
+    """A worm that isn't paused, with a 2-post buffer, a library of 3 pictures, no publishing times and no
+    metrics; Claude (faked) always picks the topic «Tema» and the first pictures."""
+    answers, asked = fake_claude_and_render
+    answers[id(writer.TOPIC_SCHEMA)] = {"topic": "Tema", "notes": ""}
+    answers[id(writer.PHOTOS_SCHEMA)] = {"images": ["a.jpg", "b.jpg"]}
+    config = store.load_config()
+    config["worm"].update(paused=False, buffer=2, times=[], metrics_every_hours=0)
+    store.save_config(config)
+    return asked
+
+
+def test_the_worm_fills_its_buffer_alone_then_rests(running_worm):
+    studio, finder = tiktok.FakeStudio(), pinterest.FakePinterest()
+    now = datetime(2026, 11, 25, 9, 0)
+    assert automation.tick(now, studio, finder) == "creado"
+    assert automation.tick(now, studio, finder) == "creado"
+    assert len(lifecycle.queue(store.list_posts())) == 2
+    asked = len(running_worm)
+    assert automation.tick(now, studio, finder) == "nada para hacer"
+    assert len(running_worm) == asked and worm.current()["state"] == "durmiendo"
+    assert [e["kind"] for e in worm.recent() if e["kind"] == "creado"] == ["creado", "creado"]
+
+
+def test_publishing_comes_before_creating(running_worm):
+    config = store.load_config()
+    config["worm"]["times"] = ["12:00"]
+    store.save_config(config)
+    post = ready_post("Uno")  # 1 ready, buffer 2: it would also want to create
+    studio = tiktok.FakeStudio()
+    assert automation.tick(datetime(2026, 11, 25, 12, 5), studio, pinterest.FakePinterest()) == "publicado"
+    assert studio.uploads == [(post["id"], False)] and running_worm == []
+    assert automation.tick(datetime(2026, 11, 25, 12, 10), studio, pinterest.FakePinterest()) == "creado"
+
+
+def test_a_paused_worm_does_nothing(running_worm):
+    config = store.load_config()
+    config["worm"]["paused"] = True
+    store.save_config(config)
+    assert automation.tick(datetime(2026, 11, 25, 9, 0), tiktok.FakeStudio(), pinterest.FakePinterest()) == "gusano en pausa"
+    assert running_worm == [] and store.list_posts() == [] and worm.current()["state"] == "pausado"
+
+
+def test_passes_never_overlap_but_a_dead_pass_lock_is_taken_over(running_worm):
+    automation.LOCK.parent.mkdir(parents=True, exist_ok=True)
+    automation.LOCK.write_text(json.dumps({"pid": os.getpid(), "at": store.now()}), encoding="utf-8")
+    now = datetime(2026, 11, 25, 9, 0)
+    assert automation.tick(now, tiktok.FakeStudio(), pinterest.FakePinterest()) == "hay otra pasada en curso"
+    assert running_worm == []
+    automation.LOCK.write_text(json.dumps({"pid": 999999, "at": store.now()}), encoding="utf-8")  # no such process
+    assert automation.tick(now, tiktok.FakeStudio(), pinterest.FakePinterest()) == "creado"
+    assert not automation.LOCK.exists()
+
+
+def test_a_failed_creation_waits_and_the_pass_goes_on(running_worm):
+    for f in store.list_images():
+        f.unlink()
+    board = "https://www.pinterest.com/yo/deco/"
+    config = store.load_config()
+    config["photos"]["boards"] = [board]
+    store.save_config(config)
+    finder = pinterest.FakePinterest(boards={board: pinterest.PinterestError("Captcha")})
+    now = datetime.now()
+    assert automation.tick(now, tiktok.FakeStudio(), finder) == "tableros"  # creating failed: no pictures
+    assert automation.load_state()["create_retry_at"] and finder.board_reads == [board]
+    assert any("No hay fotos" in e["message"] for e in worm.recent())
+    assert automation.tick(now + timedelta(minutes=5), tiktok.FakeStudio(), finder) == "nada para hacer"
+    store.add_file(store.IMAGES, "a.jpg", b"x", store.IMAGE_EXTENSIONS)
+    store.add_file(store.IMAGES, "b.jpg", b"x", store.IMAGE_EXTENSIONS)
+    assert automation.tick(now + automation.CREATE_RETRY, tiktok.FakeStudio(), finder) == "creado"
+    assert "create_retry_at" not in automation.load_state()
+
+
+def test_boards_sync_through_the_pass(running_worm, monkeypatch):
+    for _ in range(2):
+        ready_post()
+    board = "https://www.pinterest.com/yo/deco/"
+    config = store.load_config()
+    config["photos"]["boards"] = [board]
+    store.save_config(config)
+    states = []
+    real = worm.set_state
+    monkeypatch.setattr(worm, "set_state", lambda state, **kw: states.append(state) or real(state, **kw))
+    monkeypatch.setattr(pinterest, "save_from_url", lambda url, pin_url="": store.add_file(
+        store.IMAGES, "pin-9.jpg", b"x", store.IMAGE_EXTENSIONS))
+    finder = pinterest.FakePinterest(boards={board: [pin(9)]})
+    assert automation.tick(datetime.now(), tiktok.FakeStudio(), finder) == "tableros"
+    assert "buscando" in states and (store.IMAGES / "pin-9.jpg").exists()

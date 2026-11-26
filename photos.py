@@ -23,6 +23,8 @@ import writer
 
 INDEX = store.DATA / "fotos.json"
 SYNC_EVERY = timedelta(days=1)
+# A board that couldn't be read is tried again after this long, not on every pass.
+RETRY_EVERY = timedelta(hours=2)
 
 Download = Callable[..., object]  # pinterest.save_from_url(url, pin_url) -> Path
 
@@ -30,7 +32,8 @@ Download = Callable[..., object]  # pinterest.save_from_url(url, pin_url) -> Pat
 # ---------- the index ----------
 
 def load_index() -> dict:
-    """{"photos": {file name: {"pin", "source", "description", "added"}}, "boards": {link: {"last_sync"}}}."""
+    """{"photos": {file name: {"pin", "source", "description", "added"}},
+        "boards": {link: {"last_sync", "last_try"}}}."""
     try:
         index = json.loads(INDEX.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -87,10 +90,15 @@ def boards_due(config: dict, now: datetime | None = None) -> list[str]:
     synced = load_index()["boards"]
     due = []
     for board in config["photos"]["boards"]:
-        last = synced.get(board, {}).get("last_sync")
-        if not last or datetime.fromisoformat(last).replace(tzinfo=None) <= now - SYNC_EVERY:
-            due.append(board)
+        seen = synced.get(board, {})
+        if _within(seen.get("last_sync"), now, SYNC_EVERY) or _within(seen.get("last_try"), now, RETRY_EVERY):
+            continue
+        due.append(board)
     return due
+
+
+def _within(when: str | None, now: datetime, span: timedelta) -> bool:
+    return bool(when) and datetime.fromisoformat(when).replace(tzinfo=None) > now - span
 
 
 def sync_boards(config: dict, finder: pinterest.Finder = pinterest.CHROME, now: datetime | None = None,
@@ -104,6 +112,9 @@ def sync_boards(config: dict, finder: pinterest.Finder = pinterest.CHROME, now: 
             pins = finder.board_pins(board, config)
         except pinterest.PinterestError as exc:
             worm.log(f"No pude leer el tablero {board}: {exc}", kind="error")
+            index = load_index()
+            index["boards"][board] = {**index["boards"].get(board, {}), "last_try": store.now()}
+            save_index(index)
             continue
         index = load_index()
         new = failed = 0
@@ -112,7 +123,7 @@ def sync_boards(config: dict, finder: pinterest.Finder = pinterest.CHROME, now: 
                 new += _save_pin(pin, f"tablero: {board}", index, download)[1]
             except (pinterest.PinterestError, ValueError):
                 failed += 1
-        index["boards"][board] = {"last_sync": store.now()}
+        index["boards"][board] = {"last_sync": store.now(), "last_try": store.now()}
         save_index(index)
         total += new
         said = f"Revisé el tablero {board}: " + (f"bajé {new} fotos nuevas" if new else "no había fotos nuevas")
