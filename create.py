@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Callable
 
+import photos
+import pinterest
 import render
 import store
 import writer
@@ -49,16 +51,16 @@ def recent_topics(posts: list[dict], published: int = RECENT_PUBLISHED) -> list[
     return list(dict.fromkeys(waiting + done))
 
 
-def create_auto(report: Report = _quiet) -> dict:
-    """Claude picks a topic not used lately, then the pictures for it, then the carousel is made as in create()."""
+def create_auto(report: Report = _quiet, finder: pinterest.Finder = pinterest.CHROME) -> dict:
+    """Claude picks a topic not used lately, then the pictures come for it (photos.photos_for), then the carousel
+    is made as in create()."""
     config = store.load_config()
-    library = [p.name for p in store.list_images()]
-    if not library:  # checked first, so no topic is picked for nothing
+    if not config["photos"]["auto_search"] and not store.list_images():  # checked first: no topic for nothing
         raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
     report("tema")
     idea = writer.pick_topic(config, recent_topics(store.list_posts()))
     report("fotos", f"Elegí el tema «{idea['topic']}»")
-    images = writer.pick_photos(config, idea["topic"], idea["notes"], library)
-    report("texto", f"Elegí {len(images)} fotos de la biblioteca")
-    return create(idea["topic"], images, idea["notes"],
+    pictures = photos.photos_for(idea["topic"], idea["notes"], config, finder)
+    report("texto", pictures["said"])
+    return create(idea["topic"], pictures["images"], idea["notes"],
                   log_message=f"Creado solo por Claude. Enfoque: {idea['notes']}", report=report)

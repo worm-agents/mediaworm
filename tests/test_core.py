@@ -11,6 +11,7 @@ import create  # noqa: E402
 import deck  # noqa: E402
 import jobs  # noqa: E402
 import lifecycle  # noqa: E402
+import photos  # noqa: E402
 import pinterest  # noqa: E402
 import publisher  # noqa: E402
 import render  # noqa: E402
@@ -45,6 +46,7 @@ def tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(automation, "STATE", tmp_path / "data" / "automatizacion.json")
     monkeypatch.setattr(worm, "STATE", tmp_path / "data" / "gusano.json")
     monkeypatch.setattr(worm, "ACTIVITY", tmp_path / "data" / "actividad.jsonl")
+    monkeypatch.setattr(photos, "INDEX", tmp_path / "data" / "fotos.json")
     return tmp_path
 
 
@@ -796,3 +798,121 @@ def test_paused_tick_puts_the_worm_to_pause_and_next_step_says_what_comes(tmp_st
     assert automation.next_step(datetime(2026, 11, 25, 9, 0)) == {"at": "2026-11-25T12:00", "post_id": None, "topic": None}
     post = ready_post("Uno")
     assert automation.next_step(datetime(2026, 11, 25, 13, 0))["post_id"] == post["id"]
+
+
+
+# ---------- photo sources ----------
+
+def pin(number, description="", image=""):
+    return {"pin_url": f"https://www.pinterest.com/pin/{number}/", "image_url": image, "description": description}
+
+
+@pytest.fixture
+def downloads(tmp_store):
+    """A download that writes a small file named after the pin; links with «roto» fail. Calls go to .calls."""
+    def download(url, pin_url=""):
+        download.calls.append(url)
+        if "roto" in url:
+            raise pinterest.PinterestError("No pude descargar la imagen")
+        return store.add_file(store.IMAGES, f"pin-{pinterest.pin_id(pin_url) or 'x'}.jpg", b"x", store.IMAGE_EXTENSIONS)
+
+    download.calls = []
+    return download
+
+
+def photo_config(**photos_section):
+    config = store.load_config()
+    config["photos"].update(photos_section)
+    config["carousel"]["slides"] = 3
+    return config
+
+
+def test_syncing_a_board_twice_never_downloads_a_pin_again(downloads):
+    board = "https://www.pinterest.com/yo/deco/"
+    config = photo_config(boards=[board])
+    finder = pinterest.FakePinterest(boards={board: [pin(1, "cocina blanca"), pin(2), pin(1)]})
+    download = downloads
+    monday = datetime(2026, 11, 23, 10, 0)
+    assert photos.sync_boards(config, finder, monday, download) == 2
+    assert photos.sync_boards(config, finder, monday + timedelta(hours=3), download) == 0  # not due yet
+    assert finder.board_reads == [board]
+    finder.boards[board].append(pin(3))
+    photos.save_index({**photos.load_index(), "boards": {board: {"last_sync": "2026-11-22T10:00:00-03:00"}}})
+    assert photos.sync_boards(config, finder, monday, download) == 1
+    assert sorted(p.name for p in store.list_images()) == ["pin-1.jpg", "pin-2.jpg", "pin-3.jpg"]
+    assert len(downloads.calls) == 3
+    assert photos.descriptions(["pin-1.jpg", "pin-2.jpg"]) == {"pin-1.jpg": "cocina blanca"}
+    assert worm.recent(1)[0]["message"].endswith("bajé 1 fotos nuevas")
+
+
+def test_a_board_that_fails_is_retried_and_the_others_go_on(downloads):
+    good, bad = "https://www.pinterest.com/yo/a/", "https://www.pinterest.com/yo/b/"
+    config = photo_config(boards=[bad, good])
+    finder = pinterest.FakePinterest(boards={bad: pinterest.PinterestError("Captcha"),
+                                             good: [pin(1), pin(2, image="https://i.pinimg.com/roto.jpg")]})
+    assert photos.sync_boards(config, finder, datetime(2026, 11, 23), downloads) == 2  # the pin page as fallback
+    assert photos.boards_due(config, datetime(2026, 11, 23, 1)) == [bad]
+    assert any("No pude leer el tablero" in e["message"] for e in worm.recent())
+
+
+def test_photos_come_from_the_search_when_it_is_on(downloads):
+    finder = pinterest.FakePinterest(searches=[[pin(1), pin(2), pin(3)]])
+    got = photos.photos_for("Baños chicos", "", photo_config(auto_search=True), finder, downloads)
+    assert got == {"images": ["pin-1.jpg", "pin-2.jpg", "pin-3.jpg"], "said": "Busqué en Pinterest y bajé 3 fotos"}
+    assert finder.searched == ["Baños chicos"]
+
+
+def test_failed_or_short_search_falls_back_to_the_library(downloads, monkeypatch):
+    store.add_file(store.IMAGES, "living.jpg", b"x", store.IMAGE_EXTENSIONS)
+    store.add_file(store.IMAGES, "bano.jpg", b"x", store.IMAGE_EXTENSIONS)
+    monkeypatch.setattr(writer.llm, "ask", lambda system, prompt, schema, model=None: {"images": ["bano.jpg", "living.jpg"]})
+    config = photo_config(auto_search=True)
+    finder = pinterest.FakePinterest(searches=[pinterest.PinterestError("Chrome no conectado."), [pin(7)]])
+    got = photos.photos_for("Baños", "", config, finder, downloads)
+    assert got == {"images": ["bano.jpg", "living.jpg"], "said": "Elegí 2 fotos de la biblioteca"}
+    assert "No pude buscar fotos en Pinterest" in worm.recent(1)[0]["message"]
+    got = photos.photos_for("Baños", "", config, finder, downloads)
+    assert got["images"] == ["pin-7.jpg", "bano.jpg", "living.jpg"]
+    assert got["said"] == "Bajé 1 fotos de Pinterest y completé con 2 de la biblioteca"
+
+
+def test_library_pick_prefers_unused_pictures_and_shows_descriptions(downloads, monkeypatch):
+    for name in ("a.jpg", "b.jpg"):
+        store.add_file(store.IMAGES, name, b"x", store.IMAGE_EXTENSIONS)
+    photos.save_index({"photos": {"b.jpg": {"pin": None, "source": "", "description": "baño con plantas", "added": ""}},
+                       "boards": {}})
+    store.new_post("Viejo", {"slides": [{"type": "hook", "text": "x", "image": "a.jpg"}], "caption": "", "hashtags": []})
+    asked = []
+    monkeypatch.setattr(writer.llm, "ask", lambda system, prompt, schema, model=None: asked.append(prompt) or {"images": ["b.jpg"]})
+    finder = pinterest.FakePinterest()
+    assert photos.photos_for("Plantas", "", photo_config(), finder, downloads)["images"] == ["b.jpg"]
+    assert finder.searched == []  # auto search off
+    assert "- a.jpg (ya usada)" in asked[0] and "- b.jpg: baño con plantas" in asked[0] and "Preferí" in asked[0]
+
+
+def test_no_pictures_anywhere_is_an_error(downloads):
+    with pytest.raises(ValueError, match="No hay fotos"):
+        photos.photos_for("x", "", photo_config(auto_search=True), pinterest.FakePinterest(), downloads)
+
+
+def test_usage_lists_the_posts_of_each_picture():
+    posts = [{"id": "p1", "deck": {"slides": [{"image": "a.jpg"}, {"image": "a.jpg"}, {"image": "b.jpg"}]}},
+             {"id": "p2", "deck": {"slides": [{"image": "a.jpg"}]}}, {"id": "p3", "deck": None}]
+    assert photos.usage(posts) == {"a.jpg": ["p1", "p2"], "b.jpg": ["p1"]}
+
+
+def test_create_auto_with_search_on_needs_no_library(fake_claude_and_render, monkeypatch):
+    answers, _ = fake_claude_and_render
+    answers[id(writer.TOPIC_SCHEMA)] = {"topic": "Baños", "notes": ""}
+    for f in store.list_images():
+        f.unlink()
+    config = store.load_config()
+    config["photos"]["auto_search"] = True
+    store.save_config(config)
+    monkeypatch.setattr(pinterest, "save_from_url", lambda url, pin_url="": store.add_file(
+        store.IMAGES, f"pin-{pinterest.pin_id(pin_url)}.jpg", b"x", store.IMAGE_EXTENSIONS))
+    said = []
+    post = create.create_auto(report=lambda stage, done=None: done and said.append(done),
+                              finder=pinterest.FakePinterest(searches=[[pin(i) for i in range(1, 6)]]))
+    assert [s["image"] for s in post["deck"]["slides"]][:2] == ["pin-1.jpg", "pin-2.jpg"]
+    assert said[1] == "Busqué en Pinterest y bajé 5 fotos"

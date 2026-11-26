@@ -1,0 +1,161 @@
+"""Where the worm's pictures come from: the library (data/imagenes), fed by pasted pin links and by Pinterest
+boards synced once a day, and, when auto search is on, a Pinterest search for each topic.
+
+    sync_boards(config)               downloads the new pins of the boards that are due (idempotent)
+    photos_for(topic, notes, config)  the pictures for a post: searched if auto search is on, otherwise (or if
+                                      the search fails or falls short) picked from the library, unused first
+    usage(posts)                      which posts used each picture
+
+data/fotos.json remembers where each picture came from and what it shows (so Claude can pick by description,
+since pin files are named by number), and when each board was last synced.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from typing import Callable
+
+import pinterest
+import store
+import worm
+import writer
+
+INDEX = store.DATA / "fotos.json"
+SYNC_EVERY = timedelta(days=1)
+
+Download = Callable[..., object]  # pinterest.save_from_url(url, pin_url) -> Path
+
+
+# ---------- the index ----------
+
+def load_index() -> dict:
+    """{"photos": {file name: {"pin", "source", "description", "added"}}, "boards": {link: {"last_sync"}}}."""
+    try:
+        index = json.loads(INDEX.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        index = {}
+    index.setdefault("photos", {})
+    index.setdefault("boards", {})
+    return index
+
+
+def save_index(index: dict) -> None:
+    store.write_json(INDEX, index)
+
+
+def descriptions(names: list[str]) -> dict[str, str]:
+    photos = load_index()["photos"]
+    return {n: photos[n]["description"] for n in names if photos.get(n, {}).get("description")}
+
+
+def usage(posts: list[dict]) -> dict[str, list[str]]:
+    """Picture name → ids of the posts that use it."""
+    used: dict[str, list[str]] = {}
+    for post in posts:
+        for name in dict.fromkeys(s.get("image") for s in (post.get("deck") or {}).get("slides", [])):
+            if name:
+                used.setdefault(name, []).append(post["id"])
+    return used
+
+
+def _save_pin(pin: dict, source: str, index: dict, download: Download) -> tuple[str, bool]:
+    """The library name of the pin's picture, downloading it unless it's already there. (name, downloaded now)."""
+    number = pinterest.pin_id(pin["pin_url"])
+    if number:
+        for name, entry in index["photos"].items():
+            if entry.get("pin") == number and (store.IMAGES / name).exists():
+                return name, False
+    error: Exception | None = None
+    for url in dict.fromkeys(u for u in (pin["image_url"], pin["pin_url"]) if u):
+        try:
+            path = download(url, pin["pin_url"])
+            break
+        except (pinterest.PinterestError, ValueError) as exc:
+            error = exc
+    else:
+        raise error or pinterest.PinterestError("El pin no tiene link")
+    index["photos"][path.name] = {"pin": number, "source": source, "description": pin["description"],
+                                  "added": store.now()}
+    return path.name, True
+
+
+# ---------- boards ----------
+
+def boards_due(config: dict, now: datetime | None = None) -> list[str]:
+    now = now or datetime.now()
+    synced = load_index()["boards"]
+    due = []
+    for board in config["photos"]["boards"]:
+        last = synced.get(board, {}).get("last_sync")
+        if not last or datetime.fromisoformat(last).replace(tzinfo=None) <= now - SYNC_EVERY:
+            due.append(board)
+    return due
+
+
+def sync_boards(config: dict, finder: pinterest.Finder = pinterest.CHROME, now: datetime | None = None,
+                download: Download | None = None) -> int:
+    """Downloads the pins not in the library yet from the boards due for a sync. A board that can't be read is
+    tried again on the next pass; a pin that can't be downloaded is skipped. Returns how many pictures are new."""
+    download = download or pinterest.save_from_url
+    total = 0
+    for board in boards_due(config, now):
+        try:
+            pins = finder.board_pins(board, config)
+        except pinterest.PinterestError as exc:
+            worm.log(f"No pude leer el tablero {board}: {exc}", kind="error")
+            continue
+        index = load_index()
+        new = failed = 0
+        for pin in pins:
+            try:
+                new += _save_pin(pin, f"tablero: {board}", index, download)[1]
+            except (pinterest.PinterestError, ValueError):
+                failed += 1
+        index["boards"][board] = {"last_sync": store.now()}
+        save_index(index)
+        total += new
+        said = f"Revisé el tablero {board}: " + (f"bajé {new} fotos nuevas" if new else "no había fotos nuevas")
+        worm.log(said + (f" ({failed} no se pudieron bajar)" if failed else ""), kind="fotos")
+    return total
+
+
+# ---------- the pictures for one post ----------
+
+def photos_for(topic: str, notes: str, config: dict, finder: pinterest.Finder = pinterest.CHROME,
+               download: Download | None = None) -> dict:
+    """The pictures for a post about `topic`, in slide order: {"images", "said"}, where `said` tells where they
+    came from, in the worm's first person. Raises ValueError if there are none at all."""
+    download = download or pinterest.save_from_url
+    slides = config["carousel"]["slides"]
+    found: list[str] = []
+    if config["photos"]["auto_search"]:
+        try:
+            pins = finder.search(topic, notes, slides, config)
+        except pinterest.PinterestError as exc:
+            worm.log(f"No pude buscar fotos en Pinterest ({str(exc)[:200]}): uso la biblioteca", kind="error")
+            pins = []
+        index = load_index()
+        for pin in pins:
+            try:
+                name = _save_pin(pin, f"búsqueda: {topic}", index, download)[0]
+            except (pinterest.PinterestError, ValueError):
+                continue
+            if name not in found:
+                found.append(name)
+        save_index(index)
+        if len(found) >= slides:
+            return {"images": found[:slides], "said": f"Busqué en Pinterest y bajé {len(found[:slides])} fotos"}
+
+    library = [p.name for p in store.list_images() if p.name not in found]
+    if not library:
+        if found:
+            return {"images": found, "said": f"Busqué en Pinterest y bajé {len(found)} fotos"}
+        raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
+    picked = writer.pick_photos(config, topic, notes, library, used=set(usage(store.list_posts())),
+                                descriptions=descriptions(library))
+    if not found:
+        return {"images": picked, "said": f"Elegí {len(picked)} fotos de la biblioteca"}
+    extra = picked[: slides - len(found)]
+    return {"images": found + extra,
+            "said": f"Bajé {len(found)} fotos de Pinterest y completé con {len(extra)} de la biblioteca"}

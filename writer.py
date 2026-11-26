@@ -142,23 +142,32 @@ def pick_topic(config: dict, past_topics: list[str]) -> dict:
     return {"topic": idea["topic"].strip(), "notes": idea["notes"].strip()}
 
 
-def photos_prompt(topic: str, notes: str, images: list[str], slides: int) -> str:
+def photos_prompt(topic: str, notes: str, images: list[str], slides: int, used: set[str] = frozenset(),
+                  descriptions: dict[str, str] | None = None) -> str:
+    descriptions = descriptions or {}
     lines = [f"Tema del carrusel: {topic}"]
     if notes:
         lines.append(f"Enfoque: {notes}")
+    listed = [f"- {name}" + (f": {descriptions[name]}" if descriptions.get(name) else "")
+              + (" (ya usada)" if name in used else "") for name in images]
     lines += [
-        f"Fotos disponibles (el nombre del archivo describe la foto): {', '.join(images)}",
+        "Fotos disponibles (el nombre del archivo o la descripción dice qué muestra):",
+        *listed,
         f"Elegí {slides} fotos en orden (una por slide; repetí solo si no alcanzan). Usá solo nombres de la lista, "
         "y que las fotos tengan que ver con el tema (si el tema es de Séneca, fotos de Séneca).",
     ]
+    if used & set(images):
+        lines.append("Preferí las que no dicen «ya usada»; usá esas solo si no hay otras que encajen.")
     return "\n".join(lines)
 
 
-def pick_photos(config: dict, topic: str, notes: str, images: list[str]) -> list[str]:
-    """Claude picks the pictures for `topic` from `images`, in slide order. Pictures that aren't in `images` are
-    dropped, and if none is left the first ones are used."""
+def pick_photos(config: dict, topic: str, notes: str, images: list[str], used: set[str] = frozenset(),
+                descriptions: dict[str, str] | None = None) -> list[str]:
+    """Claude picks the pictures for `topic` from `images`, in slide order, preferring the ones not `used` yet.
+    Pictures that aren't in `images` are dropped, and if none is left the first ones are used."""
     if not images:
         raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
     slides = config["carousel"]["slides"]
-    out = llm.ask(STRATEGIST, photos_prompt(topic, notes, images, slides), PHOTOS_SCHEMA, model=config["models"]["writer"])
+    prompt = photos_prompt(topic, notes, images, slides, used, descriptions)
+    out = llm.ask(STRATEGIST, prompt, PHOTOS_SCHEMA, model=config["models"]["writer"])
     return [name for name in out["images"] if name in images] or images[:slides]
