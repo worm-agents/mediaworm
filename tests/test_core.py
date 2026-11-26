@@ -301,13 +301,14 @@ def test_create_without_images_saves_nothing(fake_claude_and_render):
 
 def test_create_auto_picks_a_new_topic_and_only_library_pictures(fake_claude_and_render):
     answers, asked = fake_claude_and_render
-    answers[id(writer.IDEA_SCHEMA)] = {"topic": "Marco Aurelio", "images": ["c.jpg", "inventada.jpg", "a.jpg"],
-                                       "notes": "el ángulo"}
+    answers[id(writer.TOPIC_SCHEMA)] = {"topic": "Marco Aurelio", "notes": "el ángulo"}
+    answers[id(writer.PHOTOS_SCHEMA)] = {"images": ["c.jpg", "inventada.jpg", "a.jpg"]}
     create.create("Séneca y el tiempo", ["a.jpg"])
     post = create.create_auto()
     assert post["topic"] == "Marco Aurelio" and post["status"] == "listo"
     assert [s["image"] for s in post["deck"]["slides"]][:2] == ["c.jpg", "a.jpg"]
-    assert "Séneca y el tiempo" in asked[1]  # the past topics go into the idea prompt
+    assert "Séneca y el tiempo" in asked[1]  # the past topics go into the topic prompt
+    assert "Marco Aurelio" in asked[2] and "el ángulo" in asked[2]  # the pictures are picked for the topic
     assert "Creado solo por Claude. Enfoque: el ángulo" in str(store.load_post(post["id"]).get("log"))
 
 
@@ -315,6 +316,39 @@ def test_create_auto_without_pictures_asks_for_some(tmp_store, monkeypatch):
     monkeypatch.setattr(writer.llm, "ask", lambda *a, **k: pytest.fail("Claude shouldn't be asked"))
     with pytest.raises(ValueError, match="No hay fotos"):
         create.create_auto()
+
+
+def topic_config(rumbo=""):
+    config = store.load_config()
+    config["account"].update(niche="decoración", context="Departamentos chicos en alquiler", instructions="Nada de marcas")
+    config["worm"]["rumbo"] = rumbo
+    return config
+
+
+def test_topic_prompt_without_rumbo_or_past_topics(tmp_store):
+    prompt = writer.topic_prompt(topic_config(), [])
+    assert "decoración" in prompt and "Departamentos chicos en alquiler" in prompt and "Nada de marcas" in prompt
+    assert "Rumbo" not in prompt and "no repitas" not in prompt
+
+
+def test_topic_prompt_puts_the_rumbo_first_and_lists_what_not_to_repeat(tmp_store):
+    prompt = writer.topic_prompt(topic_config("más baños, menos cocinas"), ["Cocinas chicas", "Luz natural"])
+    assert "lo más importante ahora: más baños, menos cocinas" in prompt
+    assert "- Cocinas chicas\n- Luz natural" in prompt
+
+
+def test_pick_topic_asks_claude_without_the_pictures(tmp_store, monkeypatch):
+    asked = []
+    monkeypatch.setattr(writer.llm, "ask", lambda system, prompt, schema, model=None: asked.append((prompt, schema))
+                        or {"topic": " Baños sin ventana ", "notes": " trucos de luz "})
+    assert writer.pick_topic(topic_config(), ["Cocinas chicas"]) == {"topic": "Baños sin ventana", "notes": "trucos de luz"}
+    assert asked[0][1] is writer.TOPIC_SCHEMA and "jpg" not in asked[0][0]
+
+
+def test_recent_topics_are_the_queue_and_the_last_published(tmp_store):
+    posts = [{"topic": t, "status": s} for t, s in [("Nuevo", "listo"), ("Borrador", "borrador"), ("Pub1", "publicado"),
+                                                    ("Pub2", "publicado"), ("Pub3", "publicado"), ("Nuevo", "listo")]]
+    assert create.recent_topics(posts, published=2) == ["Nuevo", "Borrador", "Pub1", "Pub2"]
 
 
 # ---------- automation ----------
@@ -728,7 +762,8 @@ def test_blocking_errors_get_an_actionable_message():
 
 def test_create_job_reports_its_stages_to_the_worm(fake_claude_and_render, monkeypatch):
     answers, _ = fake_claude_and_render
-    answers[id(writer.IDEA_SCHEMA)] = {"topic": "Marco Aurelio", "images": ["a.jpg", "b.jpg"], "notes": ""}
+    answers[id(writer.TOPIC_SCHEMA)] = {"topic": "Marco Aurelio", "notes": ""}
+    answers[id(writer.PHOTOS_SCHEMA)] = {"images": ["a.jpg", "b.jpg"]}
     stages = []
     real = worm.set_state
     monkeypatch.setattr(worm, "set_state", lambda state, **kw: stages.append((state, kw.get("stage"))) or real(state, **kw))

@@ -94,44 +94,71 @@ def write_deck(topic: str, config: dict, images: list[str], notes: str = "") -> 
     return {"slides": deck_slides, "caption": out["caption"].strip(), "hashtags": hashtags}
 
 
-# ---------- a whole video on its own: Claude picks the topic and the pictures ----------
+# ---------- a whole video on its own: first the topic, then the pictures for it ----------
 
-IDEA_SCHEMA = {
+STRATEGIST = "Sos el estratega de contenido de una cuenta de TikTok."
+
+TOPIC_SCHEMA = {
     "type": "object",
     "properties": {
         "topic": {"type": "string", "maxLength": 90},
-        "images": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "string", "description": "el enfoque o ángulo del carrusel, en una o dos frases"},
     },
-    "required": ["topic", "images", "notes"],
+    "required": ["topic", "notes"],
+}
+
+PHOTOS_SCHEMA = {
+    "type": "object",
+    "properties": {"images": {"type": "array", "items": {"type": "string"}}},
+    "required": ["images"],
 }
 
 
-def idea_prompt(config: dict, images: list[str], past_topics: list[str], slides: int) -> str:
+def topic_prompt(config: dict, past_topics: list[str]) -> str:
     account = config["account"]
+    rumbo = config["worm"]["rumbo"]
     lines = [
-        "Elegí el tema del próximo carrusel de la cuenta y las fotos que van en cada slide.",
+        "Elegí el tema del próximo carrusel de la cuenta.",
         f"Nicho: {account.get('niche') or 'general'}",
-        f"Tono: {account.get('tone') or 'cercano'}",
-        f"Fotos disponibles (el nombre del archivo describe la foto): {', '.join(images)}",
-        f"Elegí {slides} fotos en orden (una por slide; repetí solo si no alcanzan). Usá solo nombres de la lista, "
-        "y que las fotos tengan que ver con el tema (si el tema es de Séneca, fotos de Séneca).",
     ]
-    if past_topics:
-        lines.append("Temas ya usados (no repitas ninguno ni su ángulo):\n" + "\n".join(f"- {t}" for t in past_topics))
+    if account.get("context"):
+        lines.append(f"De qué va la cuenta: {account['context']}")
+    lines.append(f"Tono: {account.get('tone') or 'cercano'}")
     if account.get("instructions"):
         lines.append(f"Instrucciones de la cuenta: {account['instructions']}")
+    if rumbo:
+        lines.append(f"Rumbo que pidió el dueño de la cuenta, lo más importante ahora: {rumbo}\n"
+                     "El tema tiene que ir en esa dirección.")
+    if past_topics:
+        lines.append("Temas recientes o ya en la cola (no repitas ninguno ni su ángulo):\n"
+                     + "\n".join(f"- {t}" for t in past_topics))
     lines.append("El tema tiene que poder frenar el scroll: concreto, con tensión o polémica, no genérico.")
     return "\n".join(lines)
 
 
-def pick_idea(config: dict, images: list[str], past_topics: list[str]) -> dict:
-    """Claude picks a fresh topic and the pictures for it from `images`. Returns {"topic", "images", "notes"};
-    pictures that aren't in the library are dropped, and if none is left the first ones of the library are used."""
+def pick_topic(config: dict, past_topics: list[str]) -> dict:
+    """Claude picks a fresh topic for the account, steered by the Rumbo. Returns {"topic", "notes"}."""
+    idea = llm.ask(STRATEGIST, topic_prompt(config, past_topics), TOPIC_SCHEMA, model=config["models"]["writer"])
+    return {"topic": idea["topic"].strip(), "notes": idea["notes"].strip()}
+
+
+def photos_prompt(topic: str, notes: str, images: list[str], slides: int) -> str:
+    lines = [f"Tema del carrusel: {topic}"]
+    if notes:
+        lines.append(f"Enfoque: {notes}")
+    lines += [
+        f"Fotos disponibles (el nombre del archivo describe la foto): {', '.join(images)}",
+        f"Elegí {slides} fotos en orden (una por slide; repetí solo si no alcanzan). Usá solo nombres de la lista, "
+        "y que las fotos tengan que ver con el tema (si el tema es de Séneca, fotos de Séneca).",
+    ]
+    return "\n".join(lines)
+
+
+def pick_photos(config: dict, topic: str, notes: str, images: list[str]) -> list[str]:
+    """Claude picks the pictures for `topic` from `images`, in slide order. Pictures that aren't in `images` are
+    dropped, and if none is left the first ones are used."""
     if not images:
         raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
     slides = config["carousel"]["slides"]
-    idea = llm.ask("Sos el estratega de contenido de una cuenta de TikTok.", idea_prompt(config, images, past_topics, slides),
-                   IDEA_SCHEMA, model=config["models"]["writer"])
-    chosen = [name for name in idea["images"] if name in images] or images[:slides]
-    return {"topic": idea["topic"], "images": chosen, "notes": idea["notes"]}
+    out = llm.ask(STRATEGIST, photos_prompt(topic, notes, images, slides), PHOTOS_SCHEMA, model=config["models"]["writer"])
+    return [name for name in out["images"] if name in images] or images[:slides]
