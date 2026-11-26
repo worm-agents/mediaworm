@@ -212,8 +212,37 @@ def test_config_cleans_sounds_and_unknown_choices(tmp_store):
     assert settings.active_sounds(config) == []
 
 
+def test_old_config_gets_the_worm_knobs_with_defaults(tmp_store):
+    config = saved_config({"account": {"niche": "deco"}, "music": {"sounds": []}})
+    assert config["worm"] == {"paused": True, "times": ["12:00", "19:00"], "days": list(range(7)), "rumbo": "",
+                              "buffer": 3, "pass_every_minutes": 5, "metrics_every_hours": 12.0}
+    assert config["photos"] == {"auto_search": False, "boards": []}
+    assert config["account"]["context"] == "" and "automation" not in config
+
+
+def test_config_migrates_automation_into_the_worm(tmp_store):
+    worm = saved_config({"automation": {"enabled": True, "times": ["9:30", "18:00"], "days": [0, 2],
+                                        "metrics_every_hours": 6}})["worm"]
+    assert (worm["paused"], worm["times"], worm["days"], worm["metrics_every_hours"]) == (False, ["09:30", "18:00"], [0, 2], 6)
+    assert saved_config({"automation": {"enabled": False}})["worm"]["paused"] is True
+    assert saved_config({"automation": {"times": ["12:00"]}})["worm"]["paused"] is True
+
+
+def test_config_normalizes_out_of_range_worm_knobs(tmp_store):
+    config = saved_config({"worm": {"paused": 0, "buffer": 0, "pass_every_minutes": "x", "rumbo": "  más baños  ",
+                                    "times": ["25:00", "8:00", "08:00", "nada"], "days": [9, 1, 1, "lun"],
+                                    "metrics_every_hours": -3},
+                           "photos": {"auto_search": 1, "boards": [" https://pin.it/a ", "", "https://pin.it/a", None]}})
+    worm = config["worm"]
+    assert (worm["paused"], worm["buffer"], worm["pass_every_minutes"], worm["rumbo"]) == (False, 1, 5, "más baños")
+    assert (worm["times"], worm["days"], worm["metrics_every_hours"]) == (["08:00"], [1], 0.0)
+    assert config["photos"] == {"auto_search": True, "boards": ["https://pin.it/a"]}
+    assert saved_config({"worm": {"buffer": 7, "pass_every_minutes": 0}})["worm"]["pass_every_minutes"] == 1
+
+
 def test_normalized_config_round_trips(tmp_store):
-    config = saved_config({"music": {"tiktok_sound": "MAMA MA"}, "carousel": {"slides": 99}})
+    config = saved_config({"music": {"tiktok_sound": "MAMA MA"}, "carousel": {"slides": 99},
+                           "automation": {"enabled": True, "times": ["7:00"]}})
     store.save_config(config)
     assert json.loads(store.CONFIG.read_text(encoding="utf-8")) == config
     assert store.load_config() == config
@@ -349,7 +378,7 @@ def test_unconfirmed_publish_is_a_failure(tmp_store):
 
 def scheduled_at_noon():
     config = store.load_config()
-    config["automation"].update({"enabled": True, "times": ["12:00"], "days": list(range(7))})
+    config["worm"].update({"paused": False, "times": ["12:00"], "days": list(range(7))})
     store.save_config(config)
     return datetime(2026, 11, 25, 12, 0)
 

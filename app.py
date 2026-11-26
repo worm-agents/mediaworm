@@ -340,7 +340,7 @@ def page_create() -> None:
 
 def page_posts() -> None:
     header("Publicaciones", "Cuántas se suben por día, a qué hora, con qué sonido y en qué orden.")
-    auto = config["automation"]
+    auto = config["worm"]
     music = config["music"]
     posts = store.list_posts()
     state = automation.load_state()
@@ -351,17 +351,17 @@ def page_posts() -> None:
     now = datetime.now()
     slots = automation.upcoming_slots(now, auto, max(1, len(ready)), state["done_slots"]) if auto.get("times") else []
     s1, s2, s3 = st.columns(3)
-    s1.metric("Automatización", "Prendida" if auto.get("enabled") and installed else "Apagada")
+    s1.metric("Automatización", "Prendida" if not auto["paused"] and installed else "Apagada")
     s2.metric("En la cola", fmt(len(ready)))
-    s3.metric("Próxima", slot_text(slots[0]) if slots and auto.get("enabled") else "–")
-    if auto.get("enabled") and not installed:
+    s3.metric("Próxima", slot_text(slots[0]) if slots and not auto["paused"] else "–")
+    if not auto["paused"] and not installed:
         st.warning("La automatización está prendida pero falta la tarea de Windows que la corre. Instalala abajo.", icon="⚠️")
-    if auto.get("enabled") and ready and len(ready) < len(auto.get("times", [])):
+    if not auto["paused"] and ready and len(ready) < len(auto.get("times", [])):
         st.info(f"Quedan {len(ready)} videos en la cola: no alcanzan para un día entero. Creá más en **Crear**.")
 
     # --- schedule
     st.subheader("Horarios")
-    enabled = st.toggle("Publicar solo", auto.get("enabled", False),
+    enabled = st.toggle("Publicar solo", not auto["paused"],
                         help="Cuando llega cada horario, Claude in Chrome publica el video más viejo de la cola. "
                              "Chrome tiene que estar abierto y la compu prendida.")
     times = list(auto.get("times") or ["19:00"])
@@ -383,7 +383,7 @@ def page_posts() -> None:
     st.caption(f"Si la compu estaba apagada a la hora, publica igual hasta {int(automation.GRACE.total_seconds() // 3600)} "
                "horas tarde; después saltea ese horario. Publica de a una, del video más viejo al más nuevo.")
     if st.button("Guardar horarios", type="primary"):
-        auto.update(enabled=enabled, times=sorted(set(picked)), days=sorted(days), metrics_every_hours=metrics_every)
+        auto.update(paused=not enabled, times=sorted(set(picked)), days=sorted(days), metrics_every_hours=metrics_every)
         store.save_config(config)
         st.toast("Guardado")
         st.rerun()
@@ -440,7 +440,7 @@ def page_posts() -> None:
         simulated = list(posts)
         lines = []
         for i, post in enumerate(ready):
-            slot = slots[i] if i < len(slots) and auto.get("enabled") else None
+            slot = slots[i] if i < len(slots) and not auto["paused"] else None
             sound = automation.next_sound(config, simulated) if music["mode"] != "mp3" else None
             if sound:
                 simulated.append({"sound": sound["name"], "published_at": (slot or now).isoformat() + f"#{i}"})

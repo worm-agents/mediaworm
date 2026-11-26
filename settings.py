@@ -6,7 +6,10 @@ What it fixes:
 - every sound has a name, an artist ("" if none) and `active`;
 - `carousel.slides` is a whole number with room for one point between the hook and the closing, never over the maximum;
 - choices the dashboard shows as lists (rotation, mode, positions…) fall back to the default if unknown;
-- `music.seconds_per_slide` is a positive number.
+- `music.seconds_per_slide` is a positive number;
+- the old `automation` section becomes `worm` (`enabled: false` → `paused: true`); times are "HH:MM", sorted and
+  unique, days are 0–6, `buffer` and `pass_every_minutes` are at least 1;
+- `photos.boards` is a list of distinct, non-empty links.
 """
 
 from __future__ import annotations
@@ -15,6 +18,9 @@ from deck import LIMITS
 
 DEFAULT_SLIDES = 5
 DEFAULT_SECONDS_PER_SLIDE = 3.0
+DEFAULT_BUFFER = 3
+DEFAULT_PASS_EVERY_MINUTES = 5
+DEFAULT_METRICS_EVERY_HOURS = 12.0
 
 # key path → (allowed values, default)
 CHOICES = {
@@ -67,7 +73,54 @@ def normalize(config: dict) -> dict:
     for (section, key), (allowed, default) in CHOICES.items():
         if config[section].get(key) not in allowed:
             config[section][key] = default
+
+    config["account"]["context"] = str(config["account"].get("context") or "").strip()
+    _normalize_worm(config)
+    photos = config["photos"]
+    photos["auto_search"] = bool(photos.get("auto_search"))
+    photos["boards"] = list(dict.fromkeys(b.strip() for b in photos.get("boards") or [] if isinstance(b, str) and b.strip()))
     return config
+
+
+def _int_at_least(value, minimum: int, default: int) -> int:
+    try:
+        return max(minimum, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _hhmm(value) -> str | None:
+    """'9:5' → '09:05'; None if it isn't a time of day."""
+    try:
+        hour, minute = (int(x) for x in str(value).split(":"))
+    except (TypeError, ValueError):
+        return None
+    return f"{hour:02d}:{minute:02d}" if 0 <= hour < 24 and 0 <= minute < 60 else None
+
+
+def _normalize_worm(config: dict) -> None:
+    worm = config["worm"]
+    # Older configs kept the schedule in `automation`, with `enabled` instead of `paused`. A saved config never
+    # has both (saving writes `worm` and drops `automation`), so the old values win over the merged defaults.
+    legacy = config.pop("automation", None)
+    if isinstance(legacy, dict):
+        worm["paused"] = not legacy.get("enabled", False)
+        for key in ("times", "days", "metrics_every_hours"):
+            if key in legacy:
+                worm[key] = legacy[key]
+
+    worm["paused"] = bool(worm.get("paused"))
+    worm["times"] = sorted({t for t in map(_hhmm, worm.get("times") or []) if t})
+    days = worm.get("days")
+    worm["days"] = sorted({d for d in days if isinstance(d, int) and 0 <= d <= 6}) if isinstance(days, list) else list(range(7))
+    worm["rumbo"] = str(worm.get("rumbo") or "").strip()
+    worm["buffer"] = _int_at_least(worm.get("buffer"), 1, DEFAULT_BUFFER)
+    worm["pass_every_minutes"] = _int_at_least(worm.get("pass_every_minutes"), 1, DEFAULT_PASS_EVERY_MINUTES)
+    try:
+        hours = float(worm.get("metrics_every_hours") or 0)
+    except (TypeError, ValueError):
+        hours = DEFAULT_METRICS_EVERY_HOURS
+    worm["metrics_every_hours"] = max(0.0, hours)
 
 
 def active_sounds(config: dict) -> list[dict]:

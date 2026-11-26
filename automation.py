@@ -2,7 +2,7 @@
 
 A Windows scheduled task (install_task.ps1) runs `pythonw automation.py` every 10 minutes. Each run
 publishes at most one post (the oldest ready one) if a publishing time has come, or refreshes the
-metrics when they are stale. Nothing happens unless automation is turned on in Publicaciones.
+metrics when they are stale. Nothing happens while the worm is paused.
 """
 
 from __future__ import annotations
@@ -130,9 +130,9 @@ def next_sound(config: dict, posts: list[dict], rng: random.Random | None = None
 def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME) -> str:
     """One scheduled run: publishes the next post if a time has come, or refreshes stale metrics."""
     config = store.load_config()
-    auto = config["automation"]
-    if not auto.get("enabled"):
-        return "automatización apagada"
+    auto = config["worm"]
+    if auto["paused"]:
+        return "gusano en pausa"
     released = jobs.release_stuck_publishing()
     posts = store.list_posts()
     if lifecycle.publishing(posts):

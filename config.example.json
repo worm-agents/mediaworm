@@ -4,7 +4,8 @@
     "niche": "",
     "language": "es",
     "tone": "Cercano, directo y en español rioplatense. Frases cortas, sin sonar a publicidad.",
-    "instructions": ""
+    "instructions": "",
+    "context": ""
   },
   "carousel": {
     "slides": 5,
@@ -31,8 +32,8 @@
     "writer": "sonnet",
     "browser": "sonnet"
   },
-  "automation": {
-    "enabled": false,
+  "worm": {
+    "paused": true,
     "times": [
       "12:00",
       "19:00"
@@ -46,6 +47,13 @@
       5,
       6
     ],
+    "rumbo": "",
+    "buffer": 3,
+    "pass_every_minutes": 5,
     "metrics_every_hours": 12
+  },
+  "photos": {
+    "auto_search": false,
+    "boards": []
   }
 }
