@@ -11,9 +11,12 @@
   <nav class="tabs">
     <span class="brand">🪱 MediaWorm</span>
     <a href="#gusano" data-tab="gusano" class="active">Gusano</a>
+    <a href="#resultados" data-tab="resultados">Resultados</a>
+    <a href="#fotos" data-tab="fotos">Fotos</a>
+    <a href="#ajustes" data-tab="ajustes">Ajustes</a>
   </nav>
 
-  <main id="gusano" class="screen">
+  <main id="screen-gusano" class="screen">
     <section class="hero card">
       <div id="worm" class="worm" aria-hidden="true">🪱</div>
       <div class="hero-text">
@@ -79,6 +82,146 @@
     </div>
   </main>
 
+  <main id="screen-resultados" class="screen" hidden>
+    <section class="card">
+      <div class="card-head">
+        <h2>Resultados</h2>
+        <button id="refresh-metrics">Actualizar métricas</button>
+      </div>
+      <p id="metrics-status" class="muted"></p>
+      <div id="totals" class="totals"></div>
+    </section>
+    <section class="card" id="chart-card" hidden>
+      <h2>Vistas por publicación</h2>
+      <div id="chart" class="chart"></div>
+    </section>
+    <section class="card">
+      <h2>Videos de MediaWorm</h2>
+      <div class="table-wrap"><table id="results-table" class="table"></table></div>
+      <p id="results-empty" class="muted" hidden>Todavía no hay videos.</p>
+    </section>
+  </main>
+
+  <main id="screen-fotos" class="screen" hidden>
+    <div class="columns">
+      <div class="col-main">
+        <section class="card">
+          <div class="card-head">
+            <h2>Biblioteca <span id="library-count" class="muted"></span></h2>
+            <label class="button secondary">Subir fotos<input id="upload-images" type="file" accept=".jpg,.jpeg,.png,.webp" multiple hidden></label>
+          </div>
+          <p class="muted">Mejor de al menos 1080 px de ancho, verticales y con espacio libre donde va el texto.</p>
+          <p id="library-message" class="muted" hidden></p>
+          <div id="library" class="library"></div>
+        </section>
+      </div>
+      <div class="col-side">
+        <section class="card">
+          <h2>Búsqueda automática</h2>
+          <label class="check"><input id="auto-search" type="checkbox"> Buscar fotos en Pinterest para cada tema</label>
+          <p class="muted">Si está apagada, elijo de la biblioteca. Si está prendida, busco en Pinterest con tu Chrome y completo con la biblioteca.</p>
+        </section>
+        <section class="card">
+          <h2>Tableros</h2>
+          <p class="muted">Reviso cada tablero una vez por día y bajo los pines nuevos a la biblioteca.</p>
+          <ul id="boards" class="boards"></ul>
+          <form id="board-form" class="inline-form">
+            <input id="board-url" placeholder="https://pinterest.com/tu-usuario/tablero/" required>
+            <button>Agregar</button>
+          </form>
+          <button id="sync-boards" class="secondary">Revisar los tableros ahora</button>
+        </section>
+        <section class="card">
+          <h2>Links de Pinterest</h2>
+          <form id="links-form">
+            <textarea id="links" rows="4" placeholder="https://pinterest.com/pin/…&#10;https://pin.it/…" required></textarea>
+            <button id="links-submit">Guardar fotos</button>
+          </form>
+          <ul id="links-result" class="activity"></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <main id="screen-ajustes" class="screen" hidden>
+    <form id="settings-form">
+      <div class="columns even">
+        <section class="card">
+          <h2>Cuenta</h2>
+          <label for="s-handle">Usuario de TikTok</label>
+          <input id="s-handle" data-path="account.tiktok_handle" placeholder="@tucuenta">
+          <p class="hint">Antes de publicar compruebo que sea la cuenta abierta en Chrome.</p>
+          <label for="s-language">Idioma de los textos</label>
+          <select id="s-language" data-path="account.language"><option value="es">Español</option><option value="en">Inglés</option></select>
+          <label for="s-niche">Nicho</label>
+          <input id="s-niche" data-path="account.niche" placeholder="Ej.: estoicismo y disciplina para estudiantes">
+          <label for="s-context">Contexto <span class="muted">(de qué va la cuenta, a quién le habla)</span></label>
+          <textarea id="s-context" data-path="account.context" rows="3"></textarea>
+          <label for="s-tone">Tono</label>
+          <textarea id="s-tone" data-path="account.tone" rows="3"></textarea>
+          <label for="s-instructions">Instrucciones para Claude</label>
+          <textarea id="s-instructions" data-path="account.instructions" rows="3" placeholder="Ej.: nunca prometas resultados; citá la fuente si mencionás un dato"></textarea>
+        </section>
+
+        <section class="card">
+          <h2>Carrusel</h2>
+          <label for="s-slides">Slides por carrusel</label>
+          <input id="s-slides" data-path="carousel.slides" type="number">
+          <label for="s-position">Posición del texto</label>
+          <select id="s-position" data-path="carousel.text_position"><option value="top">Arriba</option><option value="center">Centro</option><option value="bottom">Abajo</option></select>
+          <label for="s-hashtags">Hashtags fijos <span class="muted">(van en todas)</span></label>
+          <input id="s-hashtags" data-path="carousel.fixed_hashtags">
+          <label class="check"><input id="s-closing" data-path="carousel.closing.enabled" type="checkbox"> El último slide promociona algo (tu app, tu marca, tu link)</label>
+          <label for="s-brand">Marca</label>
+          <input id="s-brand" data-path="carousel.closing.brand" placeholder="Ej.: LifePrime">
+          <label for="s-link">Link que se muestra</label>
+          <input id="s-link" data-path="carousel.closing.link" placeholder="Ej.: lifeprime.app">
+        </section>
+
+        <section class="card">
+          <h2>Música</h2>
+          <label for="s-mode">Cómo se agrega</label>
+          <select id="s-mode" data-path="music.mode"><option value="tiktok">Sonido de TikTok (carrusel de fotos)</option><option value="mp3">MP3 propio (se sube como video)</option></select>
+          <label>Sonidos de TikTok <span class="muted">(los busco por nombre en el editor; destildá uno para no usarlo sin borrarlo)</span></label>
+          <div id="sounds" class="sounds"></div>
+          <button type="button" id="add-sound" class="link">+ agregar sonido</button>
+          <label for="s-rotation">Rotación</label>
+          <select id="s-rotation" data-path="music.rotation"><option value="order">En orden: el que hace más que no se usa</option><option value="random">Al azar (sin repetir el último)</option><option value="fixed">Siempre el primero de la lista</option></select>
+          <label for="s-mp3">MP3</label>
+          <div class="inline-form">
+            <select id="s-mp3" data-path="music.mp3"></select>
+            <label class="button secondary">Subir<input id="upload-mp3" type="file" accept=".mp3,.m4a,.wav,.aac" hidden></label>
+          </div>
+          <label for="s-seconds">Segundos por slide <span class="muted">(video con MP3)</span></label>
+          <input id="s-seconds" data-path="music.seconds_per_slide" type="number" min="1" max="10" step="0.5">
+        </section>
+
+        <section class="card">
+          <h2>Publicación</h2>
+          <label for="s-visibility">Quién la puede ver</label>
+          <select id="s-visibility" data-path="publishing.visibility"><option value="everyone">Todos</option><option value="self">Solo yo (para probar)</option></select>
+          <label class="check"><input id="s-comments" data-path="publishing.allow_comments" type="checkbox"> Permitir comentarios</label>
+          <h2 class="spaced">Claude</h2>
+          <label for="s-writer">Modelo para escribir</label>
+          <select id="s-writer" data-path="models.writer"><option>haiku</option><option>sonnet</option><option>opus</option></select>
+          <label for="s-browser">Modelo para Chrome</label>
+          <select id="s-browser" data-path="models.browser"><option>haiku</option><option>sonnet</option><option>opus</option></select>
+          <h2 class="spaced">Ritmo</h2>
+          <label for="s-pass">Pasada cada <span class="muted">(minutos)</span></label>
+          <input id="s-pass" data-path="worm.pass_every_minutes" type="number" min="1" max="1440">
+          <label for="s-metrics">Leer métricas solo</label>
+          <select id="s-metrics" data-path="worm.metrics_every_hours"><option value="0">Nunca (solo a mano)</option><option value="6">Cada 6 horas</option><option value="12">Cada 12 horas</option><option value="24">Una vez por día</option></select>
+          <p id="task-status" class="hint"></p>
+          <button type="button" id="task-toggle" class="secondary"></button>
+        </section>
+      </div>
+      <div class="save-bar">
+        <button id="settings-save">Guardar ajustes</button>
+        <span id="settings-message" class="muted" hidden></span>
+      </div>
+    </form>
+  </main>
+
   <dialog id="post-dialog">
     <form method="dialog" class="dialog-close"><button aria-label="Cerrar">✕</button></form>
     <div id="post-body"></div>
@@ -100,5 +243,6 @@
   </dialog>
 
   <script src="/static/app.js"></script>
+  <script src="/static/screens.js"></script>
 </body>
 </html>

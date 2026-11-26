@@ -170,3 +170,41 @@ def photos_for(topic: str, notes: str, config: dict, finder: pinterest.Finder = 
     extra = picked[: slides - len(found)]
     return {"images": found + extra,
             "said": f"Bajé {len(found)} fotos de Pinterest y completé con {len(extra)} de la biblioteca"}
+
+
+# ---------- by hand (the Fotos screen) ----------
+
+def add_links(links: list[str], download: Download | None = None) -> list[dict]:
+    """Saves the pictures of pasted Pinterest links: [{"link", "name"} or {"link", "error"}], one per link."""
+    download = download or pinterest.save_from_url
+    index = load_index()
+    results = []
+    for link in dict.fromkeys(l.strip() for l in links if l.strip()):
+        try:
+            name = _save_pin({"pin_url": link, "image_url": "", "description": ""}, "link", index, download)[0]
+            results.append({"link": link, "name": name})
+        except (pinterest.PinterestError, ValueError) as exc:
+            results.append({"link": link, "error": str(exc)})
+    save_index(index)
+    return results
+
+
+def forget(name: str) -> None:
+    """Drops a deleted picture from the index."""
+    index = load_index()
+    if index["photos"].pop(name, None) is not None:
+        save_index(index)
+
+
+def boards_status(config: dict) -> list[dict]:
+    synced = load_index()["boards"]
+    return [{"url": b, "last_sync": synced.get(b, {}).get("last_sync"), "last_try": synced.get(b, {}).get("last_try")}
+            for b in config["photos"]["boards"]]
+
+
+def sync_soon(boards: list[str]) -> None:
+    """Forgets when these boards were last read, so the worm reads them on its next pass."""
+    index = load_index()
+    for board in boards:
+        index["boards"].pop(board, None)
+    save_index(index)

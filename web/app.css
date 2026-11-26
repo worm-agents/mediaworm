@@ -121,3 +121,53 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .picker img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px; display: block; }
 .picker .order { position: absolute; top: 4px; left: 4px; background: var(--accent); color: #1a0d10; border-radius: 50%; width: 1.4rem; height: 1.4rem; font-size: .8rem; line-height: 1.4rem; text-align: center; }
 .picker .used { position: absolute; bottom: 4px; right: 4px; background: rgb(0 0 0 / .7); color: var(--muted); font-size: .7rem; padding: 0 .3rem; border-radius: 4px; }
+
+/* ---------- Resultados, Fotos, Ajustes ---------- */
+select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .6rem; font: inherit; }
+label.button { display: inline-block; margin: 0; cursor: pointer; border-radius: 8px; padding: .5rem .9rem; font-size: inherit; }
+label.button.secondary { border: 1px solid var(--line); }
+label.check { display: flex; gap: .5rem; align-items: flex-start; }
+label.check input { width: auto; margin-top: .25rem; }
+.hint { color: var(--muted); font-size: .85rem; margin: .3rem 0 0; }
+.spaced { margin-top: 1.4rem; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+button.danger-link { color: var(--bad); }
+.inline-form { display: flex; gap: .4rem; align-items: center; margin: .6rem 0; }
+.columns.even { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; }
+.save-bar { position: sticky; bottom: 0; background: var(--bg); padding: .75rem 0; display: flex; gap: .8rem; align-items: center; border-top: 1px solid var(--line); }
+
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem; }
+.tile { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; }
+.tile span { display: block; font-size: .8rem; }
+.tile strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+
+.chart { display: flex; flex-direction: column; gap: .3rem; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 16rem) 1fr 4.5rem; gap: .6rem; align-items: center; font-size: .85rem; }
+.bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.bar-track { background: var(--bg); border-radius: 4px; height: .9rem; }
+.bar { display: block; height: 100%; background: var(--accent); border-radius: 4px; min-width: 2px; }
+@media (max-width: 600px) { .bar-row { grid-template-columns: minmax(0, 8rem) 1fr 3.5rem; } }
+
+.table-wrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.table th { text-align: left; color: var(--muted); font-weight: 500; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+.table td { padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+
+.library { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .6rem; }
+.photo { margin: 0; }
+.photo img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; display: block; background: var(--bg); }
+.photo figcaption { display: flex; flex-wrap: wrap; gap: .1rem .5rem; font-size: .78rem; margin-top: .25rem; align-items: center; }
+.photo figcaption button { padding: 0; font-size: .78rem; margin-left: auto; }
+
+.boards { list-style: none; padding: 0; margin: 0 0 .4rem; font-size: .88rem; }
+.boards li { padding: .35rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.boards li:first-child { border-top: 0; }
+.boards button { margin-left: .4rem; font-size: .85rem; }
+#links-form button { margin-top: .5rem; }
+
+.sounds { display: flex; flex-direction: column; gap: .3rem; }
+.sound { display: grid; grid-template-columns: auto 2fr 1fr auto; gap: .3rem; align-items: center; }
+.sound input[type=checkbox] { width: auto; }
+.sound button { background: none; color: var(--muted); padding: 0 .3rem; }
+[hidden] { display: none !important; }
+@media (max-width: 600px) { .tabs { gap: .9rem; overflow-x: auto; padding: .75rem 1rem; } .tabs .brand { margin-right: 0; white-space: nowrap; } }

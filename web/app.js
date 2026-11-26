@@ -149,8 +149,28 @@ function renderTimeline(data) {
   ])));
   $("published-empty").hidden = data.published.length > 0;
   $("review-card").hidden = data.review.length === 0;
-  $("review").replaceChildren(...data.review.map((p) => postRow(p, p.status === "publicando"
-    ? [] : queueActions(p))));
+  $("review").replaceChildren(...data.review.map((p) => postRow(p, reviewActions(p))));
+}
+
+function reviewActions(post) {
+  if (post.status === "publicando") {
+    return [el("button", { class: "secondary", title: "Si el proceso se cortó y quedó en «Publicando…»",
+      onclick: () => postAction(post, "mark-error", "¿Lo marco como error? Revisá en TikTok Studio si salió.") },
+      "Marcar como error")];
+  }
+  return [
+    el("button", { class: "secondary", onclick: () => openPost(post.id) }, "Ver / editar"),
+    el("button", { class: "secondary", title: "Revisá antes en TikTok Studio que no se haya publicado",
+      onclick: () => postAction(post, "requeue", `¿Vuelvo a poner «${post.topic}» en la cola? Revisá antes en TikTok Studio que no haya salido.`) },
+      "Volver a la cola"),
+    el("button", { class: "danger", onclick: () => discard(post) }, "Descartar"),
+  ];
+}
+
+async function postAction(post, action, question) {
+  if (!confirm(question)) return;
+  try { await api("POST", `/api/posts/${post.id}/${action}`); } catch (err) { alert(err.message); }
+  refresh();
 }
 
 function renderActivity(entries) {
@@ -282,5 +302,19 @@ $("knobs").addEventListener("input", () => { knobsDirty = true; });
 $("add-time").addEventListener("click", () => { $("times").append(timeInput()); knobsDirty = true; });
 $("add-mine").addEventListener("click", openMine);
 $("mine-form").addEventListener("submit", submitMine);
-refresh();
-setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+
+// ---------- tabs ----------
+
+const TABS = ["gusano", "resultados", "fotos", "ajustes"];
+const onShow = {};  // tab → what to load when it's shown (screens.js fills it)
+let tab = "gusano";
+
+function showTab() {
+  tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "gusano";
+  for (const name of TABS) $(`screen-${name}`).hidden = name !== tab;
+  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
+  (onShow[tab] || refresh)();
+}
+
+window.addEventListener("hashchange", showTab);
+setInterval(() => { if (!document.hidden && tab === "gusano") refresh(); }, POLL_MS);

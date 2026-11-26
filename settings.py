@@ -9,12 +9,13 @@ What it fixes:
 - `music.seconds_per_slide` is a positive number;
 - the old `automation` section becomes `worm` (`enabled: false` → `paused: true`); times are "HH:MM", sorted and
   unique, days are 0–6, `buffer` and `pass_every_minutes` are at least 1;
+- the models are one of haiku, sonnet or opus; texts are stripped and the fixed hashtags are "#word";
 - `photos.boards` is a list of distinct, non-empty links.
 """
 
 from __future__ import annotations
 
-from deck import LIMITS
+from deck import LIMITS, normalize_hashtags
 
 DEFAULT_SLIDES = 5
 DEFAULT_SECONDS_PER_SLIDE = 3.0
@@ -29,6 +30,8 @@ CHOICES = {
     ("music", "mode"): (("tiktok", "mp3"), "tiktok"),
     ("music", "rotation"): (("order", "random", "fixed"), "order"),
     ("publishing", "visibility"): (("everyone", "self"), "everyone"),
+    ("models", "writer"): (("haiku", "sonnet", "opus"), "sonnet"),
+    ("models", "browser"): (("haiku", "sonnet", "opus"), "sonnet"),
 }
 
 
@@ -68,7 +71,15 @@ def normalize(config: dict) -> dict:
 
     carousel = config["carousel"]
     carousel["slides"] = clamp_slides(carousel.get("slides"))
-    carousel["fixed_hashtags"] = carousel.get("fixed_hashtags") or []
+    carousel["fixed_hashtags"] = normalize_hashtags(carousel.get("fixed_hashtags") or [])
+    closing = carousel["closing"]
+    closing["enabled"] = bool(closing.get("enabled"))
+    for key in ("brand", "link"):
+        closing[key] = str(closing.get(key) or "").strip()
+    account = config["account"]
+    for key in ("tiktok_handle", "niche", "tone", "instructions"):
+        account[key] = str(account.get(key) or "").strip()
+    config["publishing"]["allow_comments"] = bool(config["publishing"].get("allow_comments"))
 
     for (section, key), (allowed, default) in CHOICES.items():
         if config[section].get(key) not in allowed:

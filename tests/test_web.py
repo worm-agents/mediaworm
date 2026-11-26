@@ -1,9 +1,13 @@
 import pytest
 from fastapi.testclient import TestClient
 
+import automation
 import create
 import deck
+import jobs
 import lifecycle
+import photos
+import pinterest
 import store
 import web
 import worm
@@ -136,3 +140,150 @@ def test_activity_is_newest_first(client):
     worm.log("Uno")
     worm.log("Dos")
     assert [e["message"] for e in client.get("/api/activity?n=2").json()] == ["Dos", "Uno"]
+
+
+# ---------- Resultados ----------
+
+def test_results_add_up_the_last_read_and_list_every_post(client):
+    post = made_post()
+    lifecycle.published(post["id"], "https://www.tiktok.com/@yo/photo/1", "ok")
+    store.update_post(post["id"], published_at="2026-11-01T10:00:00-03:00")  # before the read: already in it
+    # As TikTok Studio lists them: newest first, dates as it shows them.
+    store.record_metrics_snapshot([{"date": "Nov 21, 9:05 PM", "description": "b", "views": 300, "likes": 0, "comments": 0},
+                                   {"date": "Dec 30, 2025", "description": "a", "views": 100, "likes": 8, "comments": 2}])
+    data = client.get("/api/results").json()
+    totals = data["totals"]
+    assert totals["views"] == 400 and totals["views_per_post"] == 200 and totals["likes"] == 8
+    assert totals["engagement"] == 2.5 and totals["published"] == 2
+    assert [(r["date"], r["views"]) for r in data["per_post"]] == [("2025-12-30T00:00", 100), ("2026-11-21T21:05", 300)]
+    assert data["posts"][0]["id"] == post["id"] and data["job"]["state"] == "idle"
+
+
+def test_results_without_a_read_say_so(client):
+    data = client.get("/api/results").json()
+    assert data["read_at"] is None and data["totals"]["views"] is None and data["posts"] == []
+
+
+def test_refresh_metrics_starts_the_job_once(client, monkeypatch):
+    started = []
+    monkeypatch.setattr(jobs, "start", lambda kind, *a: started.append(kind))
+    assert client.post("/api/metrics/refresh").json() == {"started": True} and started == ["metrics"]
+
+    def busy(kind, *a):
+        raise jobs.JobBusy("ya")
+    monkeypatch.setattr(jobs, "start", busy)
+    assert client.post("/api/metrics/refresh").status_code == 409
+
+
+# ---------- Fotos ----------
+
+def test_upload_and_delete_pictures(client):
+    answer = client.post("/api/images/upload?name=Mi Foto.JPEG", content=b"jpg-bytes")
+    assert answer.json() == {"name": "mi-foto.jpg"} and (store.IMAGES / "mi-foto.jpg").read_bytes() == b"jpg-bytes"
+    assert client.post("/api/images/upload?name=virus.exe", content=b"x").status_code == 422
+    assert client.post("/api/images/upload?name=vacia.jpg", content=b"").status_code == 422
+    assert client.delete("/api/images/mi-foto.jpg").json() == {"deleted": "mi-foto.jpg"}
+    assert client.delete("/api/images/mi-foto.jpg").status_code == 404
+
+
+def test_a_picture_a_waiting_post_uses_cannot_be_deleted(client):
+    post = made_post()
+    assert client.delete("/api/images/a.jpg").status_code == 409
+    lifecycle.published(post["id"], "https://www.tiktok.com/@yo/photo/1", "ok")
+    assert client.delete("/api/images/a.jpg").status_code == 200
+
+
+def test_pinterest_links_are_saved_and_marked_as_such(client, monkeypatch):
+    def download(url, pin_url=""):
+        if "mala" in url:
+            raise pinterest.PinterestError("no encontré la foto")
+        return store.add_file(store.IMAGES, "pin-123.jpg", b"x", store.IMAGE_EXTENSIONS)
+    monkeypatch.setattr(pinterest, "save_from_url", download)
+    links = ["https://www.pinterest.com/pin/123/", " ", "https://pin.it/mala"]
+    results = client.post("/api/images/links", json={"links": links}).json()
+    assert results == [{"link": "https://www.pinterest.com/pin/123/", "name": "pin-123.jpg"},
+                       {"link": "https://pin.it/mala", "error": "no encontré la foto"}]
+    image = {i["name"]: i for i in client.get("/api/images").json()}["pin-123.jpg"]
+    assert image["source"] == "link" and image["pin"] == "123"
+    client.delete("/api/images/pin-123.jpg")
+    assert "pin-123.jpg" not in photos.load_index()["photos"]
+
+
+def test_boards_and_auto_search(client):
+    url = "https://www.pinterest.com/yo/cocinas/"
+    assert client.post("/api/photos/boards", json={"url": "https://example.com/x"}).status_code == 422
+    data = client.post("/api/photos/boards", json={"url": url}).json()
+    assert data["boards"] == [{"url": url, "last_sync": None, "last_try": None}]
+    client.post("/api/photos/boards", json={"url": url})  # no duplicates
+    assert store.load_config()["photos"]["boards"] == [url]
+    assert client.put("/api/photos", json={"auto_search": True}).json()["auto_search"] is True
+    assert store.load_config()["photos"]["boards"] == [url]  # only what's sent changes
+
+    index = photos.load_index()
+    index["boards"][url] = {"last_sync": store.now(), "last_try": store.now()}
+    photos.save_index(index)
+    assert photos.boards_due(store.load_config()) == []
+    client.post("/api/photos/sync")
+    assert photos.boards_due(store.load_config()) == [url]  # the next pass reads it
+
+    assert client.delete("/api/photos/boards", params={"url": url}).json()["boards"] == []
+    assert client.delete("/api/photos/boards", params={"url": url}).status_code == 404
+    assert client.post("/api/photos/sync").status_code == 422
+
+
+# ---------- Ajustes ----------
+
+def test_settings_change_only_what_is_sent_normalized(client):
+    data = client.get("/api/settings").json()
+    assert data["models"]["writer"] == "sonnet" and data["worm"]["pass_every_minutes"] == 5
+    data = client.put("/api/settings", json={
+        "account": {"tiktok_handle": " @yo ", "niche": "deco"},
+        "carousel": {"slides": 99, "fixed_hashtags": "deco, #casa", "closing": {"enabled": True, "brand": "Mía"}},
+        "music": {"sounds": [{"name": "Tema", "artist": ""}, {"name": " "}], "rotation": "random"},
+        "publishing": {"visibility": "self", "allow_comments": False},
+        "models": {"writer": "opus", "browser": "gpt"},
+        "worm": {"metrics_every_hours": 6},
+    }).json()
+    assert data["account"]["tiktok_handle"] == "@yo" and data["account"]["tone"]  # the tone wasn't touched
+    assert data["carousel"]["slides"] == 10 and data["carousel"]["fixed_hashtags"] == ["#deco", "#casa"]
+    assert data["carousel"]["closing"] == {"enabled": True, "brand": "Mía", "link": ""}
+    assert data["music"]["sounds"] == [{"name": "Tema", "artist": "", "active": True}]
+    assert data["publishing"] == {"visibility": "self", "allow_comments": False}
+    assert data["models"] == {"writer": "opus", "browser": "sonnet"}
+    config = store.load_config()
+    assert config["worm"]["metrics_every_hours"] == 6 and config["worm"]["times"]  # the knobs weren't touched
+    assert client.put("/api/settings", json={"music": {"mp3": "no-existe.mp3"}}).status_code == 422
+    assert client.put("/api/settings", json={"worm": {"pass_every_minutes": 0}}).status_code == 422
+
+
+def test_a_new_pass_frequency_reinstalls_the_task(client, monkeypatch):
+    installed = []
+    monkeypatch.setattr(automation, "install_task",
+                        lambda: installed.append(store.load_config()["worm"]["pass_every_minutes"]))
+    client.put("/api/settings", json={"worm": {"pass_every_minutes": 5}})
+    assert installed == []  # same as before
+    client.put("/api/settings", json={"worm": {"pass_every_minutes": 15}})
+    assert installed == [15]
+
+
+def test_music_upload_and_choosing_it(client):
+    assert client.post("/api/music/upload?name=Cancion.mp3", content=b"mp3").json() == {"name": "cancion.mp3"}
+    data = client.put("/api/settings", json={"music": {"mode": "mp3", "mp3": "cancion.mp3"}}).json()
+    assert data["music"]["mp3"] == "cancion.mp3" and data["options"]["mp3"] == ["cancion.mp3"]
+
+
+def test_task_install_and_uninstall(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(automation, "install_task", lambda: calls.append("in") or "ok")
+    monkeypatch.setattr(automation, "uninstall_task", lambda: calls.append("out"))
+    assert client.post("/api/task").json()["installed"] is True
+    assert client.delete("/api/task").json() == {"installed": False} and calls == ["in", "out"]
+
+
+def test_a_post_to_review_goes_back_to_the_queue(client, monkeypatch):
+    post = made_post()
+    lifecycle.mark_error(post["id"], "falló")
+    monkeypatch.setattr(web.render, "render_post", lambda post_id: None)
+    assert client.post(f"/api/posts/{post['id']}/requeue").json()["status"] == "listo"
+    assert client.post(f"/api/posts/{post['id']}/mark-error").json()["status"] == "error"
+    assert client.post("/api/posts/no-existe/mark-error").status_code == 404
