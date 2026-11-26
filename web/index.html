@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MediaWorm</title>
+  <link rel="icon" href="/static/mediaworm.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <nav class="tabs">
+    <span class="brand">🪱 MediaWorm</span>
+    <a href="#gusano" data-tab="gusano" class="active">Gusano</a>
+  </nav>
+
+  <main id="gusano" class="screen">
+    <section class="hero card">
+      <div id="worm" class="worm" aria-hidden="true">🪱</div>
+      <div class="hero-text">
+        <p id="state-label" class="state-label">…</p>
+        <h1 id="sentence">Cargando…</h1>
+        <p id="problem" class="problem" hidden></p>
+        <p id="task-warning" class="warning" hidden>Falta la tarea de Windows que hace las pasadas: sin ella no hago nada solo.</p>
+      </div>
+      <button id="pause" class="big">Pausar</button>
+    </section>
+
+    <div class="columns">
+      <div class="col-main">
+        <section class="card">
+          <div class="card-head">
+            <h2>Lo que viene</h2>
+            <button id="add-mine" class="secondary">Meter uno mío</button>
+          </div>
+          <div id="creating" class="creating" hidden></div>
+          <ol id="queue" class="posts"></ol>
+          <p id="queue-empty" class="muted" hidden>No hay videos en la cola todavía.</p>
+        </section>
+
+        <section class="card" id="review-card" hidden>
+          <h2>Para revisar</h2>
+          <ol id="review" class="posts"></ol>
+        </section>
+
+        <section class="card">
+          <h2>Publicados</h2>
+          <ol id="published" class="posts"></ol>
+          <p id="published-empty" class="muted" hidden>Todavía no publiqué nada.</p>
+        </section>
+      </div>
+
+      <div class="col-side">
+        <section class="card">
+          <h2>Perillas</h2>
+          <form id="knobs">
+            <label>Horarios <span class="muted" id="per-day"></span></label>
+            <div id="times" class="times"></div>
+            <button type="button" id="add-time" class="link">+ agregar horario</button>
+
+            <label>Días</label>
+            <div id="days" class="days"></div>
+
+            <label for="rumbo">Rumbo</label>
+            <textarea id="rumbo" rows="3" placeholder="Hacia dónde querés que vayan los temas (opcional)"></textarea>
+
+            <label for="buffer">Colchón <span class="muted">(posts listos que mantengo)</span></label>
+            <input id="buffer" type="number" min="1" max="20">
+
+            <button type="submit">Guardar perillas</button>
+            <span id="knobs-saved" class="muted" hidden>Guardado</span>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Lo que hice</h2>
+          <ul id="activity" class="activity"></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="post-dialog">
+    <form method="dialog" class="dialog-close"><button aria-label="Cerrar">✕</button></form>
+    <div id="post-body"></div>
+  </dialog>
+
+  <dialog id="mine-dialog">
+    <form method="dialog" class="dialog-close"><button aria-label="Cerrar">✕</button></form>
+    <h2>Meter uno mío</h2>
+    <form id="mine-form">
+      <label for="mine-topic">Tema</label>
+      <input id="mine-topic" required maxlength="90">
+      <label for="mine-notes">Enfoque <span class="muted">(opcional)</span></label>
+      <input id="mine-notes">
+      <label>Fotos <span class="muted">(tocalas en el orden de los slides)</span></label>
+      <div id="mine-images" class="picker"></div>
+      <p id="mine-error" class="problem" hidden></p>
+      <button type="submit" id="mine-submit">Armarlo y mandarlo a la cola</button>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

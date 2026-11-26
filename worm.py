@@ -113,6 +113,33 @@ def blocking(error: str) -> tuple[str, str] | None:
     return None
 
 
+STAGE_WORDS = {"tema": "pensando el tema", "fotos": "buscando las fotos", "texto": "escribiendo los textos",
+               "slides": "armando los slides"}
+
+
+def sentence(now: dict, next_step: dict | None = None) -> str:
+    """What the worm says about itself, in first person: `now` is current(), `next_step` automation.next_step()."""
+    state = now["state"]
+    if state == "pausado":
+        return "Estoy en pausa. Cuando me reanudes, sigo con lo mío."
+    if state == "con_problema":
+        return f"Tengo un problema: {now['problem']['message']}" if now.get("problem") else "Tengo un problema."
+    if state == "creando":
+        return f"Estoy armando un video nuevo: {STAGE_WORDS.get(now.get('stage'), 'trabajando')}."
+    if state == "buscando":
+        return "Estoy revisando tus tableros de Pinterest por fotos nuevas."
+    if state == "publicando":
+        return "Estoy publicando en TikTok."
+    if state == "midiendo":
+        return "Estoy leyendo cómo les va a tus publicaciones."
+    if next_step:
+        at = next_step["at"][11:16]
+        if next_step.get("topic"):
+            return f"Estoy durmiendo. A las {at} publico «{next_step['topic']}»."
+        return f"Estoy durmiendo. A las {at} me toca publicar, pero no tengo videos listos: voy a armar uno."
+    return "Estoy durmiendo. No tengo horarios para publicar."
+
+
 # ---------- activity log ----------
 
 def log(message: str, kind: str = "info", post_id: str | None = None) -> dict:
