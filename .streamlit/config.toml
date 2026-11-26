@@ -1,0 +1,22 @@
+# Clean dark theme with the worm's pink as the only accent.
+
+[theme]
+base = "dark"
+primaryColor = "#e8738a"
+backgroundColor = "#111113"
+secondaryBackgroundColor = "#1b1b1f"
+textColor = "#ececf0"
+linkColor = "#f6b3c0"
+borderColor = "#2c2c32"
+showWidgetBorder = true
+baseRadius = "10px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
+headingFontWeights = 600
+baseFontSize = 15
+chartCategoricalColors = ["#e8738a"]
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

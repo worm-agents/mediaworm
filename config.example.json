@@ -1,0 +1,51 @@
+{
+  "account": {
+    "tiktok_handle": "",
+    "niche": "",
+    "language": "es",
+    "tone": "Cercano, directo y en español rioplatense. Frases cortas, sin sonar a publicidad.",
+    "instructions": ""
+  },
+  "carousel": {
+    "slides": 5,
+    "text_position": "bottom",
+    "fixed_hashtags": [],
+    "closing": {
+      "enabled": false,
+      "brand": "",
+      "link": ""
+    }
+  },
+  "music": {
+    "mode": "tiktok",
+    "mp3": "",
+    "seconds_per_slide": 3,
+    "sounds": [],
+    "rotation": "order"
+  },
+  "publishing": {
+    "visibility": "everyone",
+    "allow_comments": true
+  },
+  "models": {
+    "writer": "sonnet",
+    "browser": "sonnet"
+  },
+  "automation": {
+    "enabled": false,
+    "times": [
+      "12:00",
+      "19:00"
+    ],
+    "days": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "metrics_every_hours": 12
+  }
+}

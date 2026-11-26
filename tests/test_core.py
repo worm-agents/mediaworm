@@ -1,0 +1,642 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import automation  # noqa: E402
+import create  # noqa: E402
+import deck  # noqa: E402
+import jobs  # noqa: E402
+import lifecycle  # noqa: E402
+import pinterest  # noqa: E402
+import publisher  # noqa: E402
+import render  # noqa: E402
+import settings  # noqa: E402
+import store  # noqa: E402
+import tiktok  # noqa: E402
+import writer  # noqa: E402
+
+
+def make_deck(**overrides):
+    base = {
+        "slides": [
+            {"type": "hook", "text": "El *truco* de Séneca", "image": "a.jpg", "position": "bottom"},
+            {"type": "point", "title": "Uno", "body": "Texto", "image": "b.jpg"},
+            {"type": "cta", "title": "Cierre", "image": "a.jpg"},
+        ],
+        "caption": "¿Qué opinás?",
+        "hashtags": ["#estoicismo", "#disciplina"],
+    }
+    base.update(overrides)
+    return base
+
+
+@pytest.fixture
+def tmp_store(tmp_path, monkeypatch):
+    for name, sub in (("DATA", "data"), ("IMAGES", "data/imagenes"), ("MUSIC", "data/musica"), ("POSTS", "data/posts")):
+        monkeypatch.setattr(store, name, tmp_path / sub)
+    monkeypatch.setattr(store, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(store, "METRICS_HISTORY", tmp_path / "data" / "metricas.jsonl")
+    # The automation state file is bound to the real data/ at import time.
+    monkeypatch.setattr(automation, "STATE", tmp_path / "data" / "automatizacion.json")
+    return tmp_path
+
+
+def test_valid_deck_has_no_errors():
+    assert deck.validate_deck(make_deck(), {"a.jpg", "b.jpg"}) == []
+
+
+def test_first_slide_must_be_hook_and_only_one_hook():
+    d = make_deck()
+    d["slides"][0]["type"] = "point"
+    d["slides"][0]["title"] = "x"
+    d["slides"][1] = {"type": "hook", "text": "otro", "image": "a.jpg"}
+    errors = deck.validate_deck(d)
+    assert any("Slide 1" in e for e in errors)
+    assert any("solo el primer slide" in e for e in errors)
+
+
+def test_limits_count_visible_text_only():
+    d = make_deck()
+    d["slides"][0]["text"] = "*" + "a" * deck.LIMITS["hook"] + "*"
+    assert deck.validate_deck(d) == []
+    d["slides"][0]["text"] = "a" * (deck.LIMITS["hook"] + 1)
+    assert any("caracteres" in e for e in deck.validate_deck(d))
+
+
+def test_missing_image_in_library_is_reported():
+    errors = deck.validate_deck(make_deck(), {"a.jpg"})
+    assert any("b.jpg" in e for e in errors)
+
+
+def test_hashtags_are_normalized_and_validated():
+    assert deck.normalize_hashtags("#gym, disciplina  #gym") == ["#gym", "#disciplina"]
+    assert any("hashtag" in e for e in deck.validate_deck(make_deck(hashtags=["sin numeral"])))
+
+
+def test_highlight_segments_and_caption():
+    assert deck.highlight_segments("a *b* c *d") == [("a ", False), ("b", True), (" c *d", False)]
+    assert deck.caption_text(make_deck()) == "¿Qué opinás?\n\n#estoicismo #disciplina"
+
+
+def test_slide_html_escapes_and_highlights():
+    html = render.slide_html({"type": "hook", "text": "<b>hola</b> *vos*", "position": "top"}, "data:x")
+    assert "&lt;b&gt;hola&lt;/b&gt;" in html and "<em>vos</em>" in html and "fit top" in html
+
+
+def test_closing_pill_only_when_enabled():
+    slide = {"type": "cta", "title": "Fin"}
+    assert "pill" not in render.slide_html(slide, "data:x").split("</style>")[1]
+    on = render.slide_html(slide, "data:x", {"enabled": True, "link": "lifeprime.app"})
+    assert "lifeprime.app" in on
+
+
+def test_posts_roundtrip(tmp_store):
+    post = store.new_post("Séneca y el tiempo", make_deck())
+    assert post["id"].split("-")[2:4] == ["seneca", "y"]
+    store.update_post(post["id"], status="listo", log_message="ok")
+    loaded = store.load_post(post["id"])
+    assert loaded["status"] == "listo" and loaded["log"][-1]["message"] == "ok"
+    assert [p["id"] for p in store.list_posts()] == [post["id"]]
+    store.delete_post(post["id"])
+    assert store.list_posts() == []
+
+
+def test_post_id_cannot_escape_folder():
+    with pytest.raises(ValueError):
+        store.post_dir("../config")
+
+
+def test_add_file_sanitizes_and_deduplicates(tmp_store):
+    first = store.add_file(store.IMAGES, "Mi Foto (1).JPEG", b"x", store.IMAGE_EXTENSIONS)
+    second = store.add_file(store.IMAGES, "mi foto 1.jpg", b"y", store.IMAGE_EXTENSIONS)
+    assert first.name == "mi-foto-1.jpg" and second.name == "mi-foto-1-2.jpg"
+    with pytest.raises(ValueError):
+        store.add_file(store.IMAGES, "script.exe", b"z", store.IMAGE_EXTENSIONS)
+    with pytest.raises(ValueError):
+        store.delete_file(store.IMAGES, "../config.json")
+
+
+def test_config_merges_new_defaults(tmp_store):
+    store.CONFIG.write_text('{"account": {"tiktok_handle": "@yo"}}', encoding="utf-8")
+    config = store.load_config()
+    assert config["account"]["tiktok_handle"] == "@yo"
+    assert config["account"]["language"] == "es" and config["music"]["mode"] == "tiktok"
+
+
+def test_pinterest_prefers_original_size():
+    page = ('<meta property="og:image" content="https://i.pinimg.com/736x/ab/cd/ef/abcdef.jpg">'
+            '"url":"https:\\/\\/i.pinimg.com\\/236x\\/11\\/22\\/33\\/thumb.jpg"')
+    urls = pinterest.candidates_from_page(page)
+    assert urls[0] == "https://i.pinimg.com/originals/ab/cd/ef/abcdef.jpg"
+    assert all("thumb" not in u for u in urls)
+
+
+def test_pinterest_rejects_other_sites():
+    with pytest.raises(pinterest.PinterestError):
+        pinterest.save_from_url("https://example.com/foto.jpg")
+
+
+def test_metrics_match_by_url_then_caption():
+    posts = [
+        {"id": "a", "status": "publicado", "tiktok_url": "https://www.tiktok.com/@yo/photo/1", "deck": {"caption": "x"}},
+        {"id": "b", "status": "publicado", "tiktok_url": None, "deck": {"caption": "Séneca, año 49: ¿cuántas horas regalaste?"}},
+        {"id": "c", "status": "borrador", "deck": {"caption": "Séneca, año 49"}},
+    ]
+    rows = [
+        {"url": "https://www.tiktok.com/@yo/photo/1?lang=es", "description": "otra cosa", "views": 10},
+        {"url": "https://www.tiktok.com/@yo/photo/2", "description": "Seneca, ano 49: ¿cuantas horas regalaste? #x", "views": 99},
+    ]
+    matched = publisher.match_metrics(posts, rows)
+    assert matched["a"]["views"] == 10 and matched["b"]["views"] == 99 and "c" not in matched
+
+
+def test_publish_prompt_lists_files_in_order_and_caption(tmp_store):
+    config = store.load_config()
+    config["account"]["tiktok_handle"] = "@yo"
+    config["music"]["sounds"] = [{"name": "Viejo", "artist": "", "active": False}, {"name": "MAMA MA", "artist": "", "active": True}]
+    post = {"deck": make_deck(), "slides": ["data/posts/p/slides/01.png", "data/posts/p/slides/02.png"], "video": None}
+    prompt = tiktok.publish_prompt(post, config)
+    assert prompt.index("01.png") < prompt.index("02.png")
+    assert "@yo" in prompt and "«MAMA MA»" in prompt and "Viejo" not in prompt and "#estoicismo #disciplina" in prompt
+    assert "?tab=photo" in prompt and "una sola vez" in prompt
+
+
+def test_writer_builds_deck_from_claude_output(monkeypatch, tmp_store):
+    config = store.load_config()
+    config["carousel"]["slides"] = 4
+    config["carousel"]["fixed_hashtags"] = ["#fijo"]
+    fake = {"hook": "Gancho", "points": [{"title": "A", "body": "a"}, {"title": "B", "body": "b"}, {"title": "C", "body": ""}],
+            "closing": {"title": "Fin", "body": ""}, "caption": " ¿Y vos? ", "hashtags": ["#fijo", "uno", "#dos"]}
+    monkeypatch.setattr(writer.llm, "ask", lambda *a, **k: fake)
+    d = writer.write_deck("tema", config, ["a.jpg", "b.jpg"])
+    assert [s["type"] for s in d["slides"]] == ["hook", "point", "point", "cta"]
+    assert [s["image"] for s in d["slides"]] == ["a.jpg", "b.jpg", "a.jpg", "b.jpg"]
+    assert d["hashtags"] == ["#fijo", "#uno", "#dos"] and d["caption"] == "¿Y vos?"
+    assert deck.validate_deck(d, {"a.jpg", "b.jpg"}) == []
+
+
+def saved_config(raw: dict) -> dict:
+    store.CONFIG.write_text(json.dumps(raw), encoding="utf-8")
+    return store.load_config()
+
+
+def test_config_slide_count_keeps_room_for_a_point_and_respects_the_maximum(tmp_store):
+    assert saved_config({"carousel": {"slides": 4}})["carousel"]["slides"] == 4
+    assert saved_config({"carousel": {"slides": None}})["carousel"]["slides"] == 5
+    assert saved_config({"carousel": {"slides": "x"}})["carousel"]["slides"] == 5
+    assert saved_config({"carousel": {"slides": 1}})["carousel"]["slides"] == deck.LIMITS["min_slides"] + 1
+    assert saved_config({"carousel": {"slides": 99}})["carousel"]["slides"] == deck.LIMITS["max_slides"]
+
+
+def test_config_migrates_the_old_single_sound(tmp_store):
+    music = saved_config({"music": {"tiktok_sound": " MAMA MA ", "sounds": []}})["music"]
+    assert music["sounds"] == [{"name": "MAMA MA", "artist": "", "active": True}] and "tiktok_sound" not in music
+    # A list already there wins over the old single sound.
+    music = saved_config({"music": {"tiktok_sound": "Viejo", "sounds": [{"name": "Nuevo"}]}})["music"]
+    assert music["sounds"] == [{"name": "Nuevo", "artist": "", "active": True}]
+
+
+def test_config_cleans_sounds_and_unknown_choices(tmp_store):
+    config = saved_config({"music": {"sounds": [{"name": "  "}, {"name": "A", "artist": None, "active": False}, "basura"],
+                                     "rotation": "loca", "mode": "radio", "seconds_per_slide": 0},
+                           "carousel": {"text_position": "izquierda", "fixed_hashtags": None},
+                           "publishing": {"visibility": "amigos"}})
+    assert config["music"]["sounds"] == [{"name": "A", "artist": "", "active": False}]
+    assert (config["music"]["rotation"], config["music"]["mode"], config["music"]["seconds_per_slide"]) == ("order", "tiktok", 3)
+    assert config["carousel"]["text_position"] == "bottom" and config["carousel"]["fixed_hashtags"] == []
+    assert config["publishing"]["visibility"] == "everyone"
+    assert settings.active_sounds(config) == []
+
+
+def test_normalized_config_round_trips(tmp_store):
+    config = saved_config({"music": {"tiktok_sound": "MAMA MA"}, "carousel": {"slides": 99}})
+    store.save_config(config)
+    assert json.loads(store.CONFIG.read_text(encoding="utf-8")) == config
+    assert store.load_config() == config
+
+
+# ---------- creating a carousel ----------
+
+WRITTEN = {"hook": "Gancho", "points": [{"title": "A", "body": "a"}, {"title": "B", "body": "b"}],
+           "closing": {"title": "Fin", "body": ""}, "caption": "¿Y vos?", "hashtags": ["#uno"]}
+
+
+@pytest.fixture
+def fake_claude_and_render(tmp_store, monkeypatch):
+    """Claude answers from `answers` (by schema) and rendering writes empty PNGs instead of launching Playwright."""
+    asked = []
+    answers = {id(writer.SCHEMA): WRITTEN}
+
+    def ask(system, prompt, schema, model=None):
+        asked.append(prompt)
+        return answers[id(schema)]
+
+    def render_deck(d, images_dir, out_dir, closing=None):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        files = [out_dir / f"{i + 1:02d}.png" for i in range(len(d["slides"]))]
+        for f in files:
+            f.write_bytes(b"")
+        return files, []
+
+    monkeypatch.setattr(writer.llm, "ask", ask)
+    monkeypatch.setattr(render, "render_deck", render_deck)
+    monkeypatch.setattr(store, "ROOT", tmp_store)  # slide paths are saved relative to the app folder
+    store.IMAGES.mkdir(parents=True, exist_ok=True)
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        (store.IMAGES / name).write_bytes(b"x")
+    return answers, asked
+
+
+def test_create_writes_saves_and_renders_into_the_queue(fake_claude_and_render):
+    post = create.create("Séneca y el tiempo", ["b.jpg", "a.jpg"], "que sea una pregunta")
+    assert post["status"] == "listo" and len(post["slides"]) == 4
+    saved = store.load_post(post["id"])
+    assert saved["topic"] == "Séneca y el tiempo" and saved["status"] == "listo"
+    assert [s["image"] for s in saved["deck"]["slides"]] == ["b.jpg", "a.jpg", "b.jpg", "a.jpg"]
+    assert "que sea una pregunta" in fake_claude_and_render[1][0]
+    assert [p["id"] for p in lifecycle.queue(store.list_posts())] == [post["id"]]
+
+
+def test_create_without_images_saves_nothing(fake_claude_and_render):
+    with pytest.raises(ValueError):
+        create.create("tema", [])
+    assert store.list_posts() == []
+
+
+def test_create_auto_picks_a_new_topic_and_only_library_pictures(fake_claude_and_render):
+    answers, asked = fake_claude_and_render
+    answers[id(writer.IDEA_SCHEMA)] = {"topic": "Marco Aurelio", "images": ["c.jpg", "inventada.jpg", "a.jpg"],
+                                       "notes": "el ángulo"}
+    create.create("Séneca y el tiempo", ["a.jpg"])
+    post = create.create_auto()
+    assert post["topic"] == "Marco Aurelio" and post["status"] == "listo"
+    assert [s["image"] for s in post["deck"]["slides"]][:2] == ["c.jpg", "a.jpg"]
+    assert "Séneca y el tiempo" in asked[1]  # the past topics go into the idea prompt
+    assert "Creado solo por Claude. Enfoque: el ángulo" in str(store.load_post(post["id"]).get("log"))
+
+
+def test_create_auto_without_pictures_asks_for_some(tmp_store, monkeypatch):
+    monkeypatch.setattr(writer.llm, "ask", lambda *a, **k: pytest.fail("Claude shouldn't be asked"))
+    with pytest.raises(ValueError, match="No hay fotos"):
+        create.create_auto()
+
+
+# ---------- automation ----------
+
+from datetime import datetime, timedelta  # noqa: E402
+
+AUTO = {"enabled": True, "times": ["12:00", "19:00"], "days": list(range(7))}
+
+
+def test_due_slot_within_grace_and_not_done():
+    now = datetime(2026, 11, 24, 19, 30)
+    assert automation.due_slot(now, AUTO, {}) == datetime(2026, 11, 24, 19, 0)
+    assert automation.due_slot(now, AUTO, {"2026-11-24 19:00": "x"}) is None  # 12:00 is past the grace period
+    assert automation.due_slot(datetime(2026, 11, 24, 11, 0), AUTO, {}) is None
+    assert automation.due_slot(datetime(2026, 11, 24, 19, 30), {**AUTO, "days": [0]}, {}) is None  # a Tuesday
+
+
+def test_upcoming_slots_skip_done_and_days():
+    slots = automation.upcoming_slots(datetime(2026, 11, 24, 15, 0), {**AUTO, "days": [1, 2]}, 3)
+    assert [s.strftime("%a %H:%M") for s in slots] == ["Tue 19:00", "Wed 12:00", "Wed 19:00"]
+
+
+def test_sound_rotation_uses_least_recent():
+    config = {"music": {"rotation": "order", "sounds": [
+        {"name": "A", "active": True}, {"name": "B", "active": True}, {"name": "C", "active": False}]}}
+    posts = [{"sound": "A", "published_at": "2026-11-23T10:00"}]
+    assert automation.next_sound(config, posts)["name"] == "B"
+    posts.append({"sound": "B", "published_at": "2026-11-23T12:00"})
+    assert automation.next_sound(config, posts)["name"] == "A"  # C is not in use
+    config["music"]["rotation"] = "fixed"
+    assert automation.next_sound(config, posts)["name"] == "A"
+
+
+def test_queue_is_ready_posts_oldest_first():
+    posts = [{"status": "listo", "slides": ["x"], "created": "2"}, {"status": "listo", "slides": ["x"], "created": "1"},
+             {"status": "publicado", "slides": ["x"], "created": "0"}, {"status": "listo", "slides": [], "created": "0"}]
+    assert [p["created"] for p in lifecycle.queue(posts)] == ["1", "2"]
+
+
+def test_publish_prompt_uses_post_sound(tmp_store):
+    post = {"slides": ["data/posts/p/slides/01.png"], "deck": make_deck(), "sound": "Phantom", "sound_artist": "EsDeeKid"}
+    config = store.load_config()
+    config["music"]["sounds"] = [{"name": "Otro", "artist": "", "active": True}]
+    prompt = tiktok.publish_prompt(post, config)
+    assert "«Phantom» de EsDeeKid" in prompt and "Otro" not in prompt
+
+
+def test_failed_publish_returns_to_queue_then_gives_up(tmp_store):
+    post = ready_post()
+    studio = tiktok.FakeStudio(uploads=[tiktok.TikTokError("Chrome no conectado")] * lifecycle.MAX_PUBLISH_ATTEMPTS)
+    for attempt in range(1, lifecycle.MAX_PUBLISH_ATTEMPTS + 1):
+        result = publisher.publish(post["id"], studio)
+        assert result["failed_attempts"] == attempt and result["last_error"] == "Chrome no conectado"
+        assert result["status"] == ("error" if attempt == lifecycle.MAX_PUBLISH_ATTEMPTS else "listo")
+    assert studio.uploads == [(post["id"], False)] * lifecycle.MAX_PUBLISH_ATTEMPTS
+
+
+def test_unconfirmed_publish_is_a_failure(tmp_store):
+    post = ready_post()
+    studio = tiktok.FakeStudio(uploads=[{"published": False, "message": "Pedía iniciar sesión."}])
+    result = publisher.publish(post["id"], studio)
+    assert result["status"] == "listo" and result["last_error"] == "No se publicó. Pedía iniciar sesión."
+
+
+def scheduled_at_noon():
+    config = store.load_config()
+    config["automation"].update({"enabled": True, "times": ["12:00"], "days": list(range(7))})
+    store.save_config(config)
+    return datetime(2026, 11, 25, 12, 0)
+
+
+def test_tick_retries_a_failed_slot(tmp_store):
+    noon = scheduled_at_noon()
+    ready_post()
+    studio = tiktok.FakeStudio(uploads=[tiktok.TikTokError("Chrome no conectado.")])
+    automation.tick(noon, studio)
+    state = automation.load_state()
+    assert "2026-11-25 12:00" not in state["done_slots"]
+    assert state["retries"]["2026-11-25 12:00"]["count"] == 1
+    # Before the retry time nothing is published.
+    assert automation.tick(noon + timedelta(minutes=5), studio).startswith("reintento")
+    assert len(studio.uploads) == 1
+
+
+def test_tick_publishes_after_two_failures(tmp_store):
+    noon = scheduled_at_noon()
+    post = ready_post()
+    studio = tiktok.FakeStudio(uploads=[tiktok.TikTokError("Chrome no conectado."),
+                                        {"published": False, "message": "No apareció el sonido."},
+                                        {"url": "https://www.tiktok.com/@yo/photo/7"}])
+    assert automation.tick(noon, studio) == "listo"
+    assert store.load_post(post["id"])["failed_attempts"] == 1
+    assert automation.tick(noon + automation.RETRY_EVERY, studio) == "listo"
+    assert store.load_post(post["id"])["failed_attempts"] == 2
+    assert automation.tick(noon + 2 * automation.RETRY_EVERY, studio) == "publicado"
+    done = store.load_post(post["id"])
+    assert done["status"] == "publicado" and done["failed_attempts"] == 0 and done["last_error"] is None
+    assert done["tiktok_url"] == "https://www.tiktok.com/@yo/photo/7"
+    assert [u[0] for u in studio.uploads] == [post["id"]] * 3
+    assert automation.load_state()["done_slots"]["2026-11-25 12:00"] == post["id"]
+    assert automation.tick(noon + 3 * automation.RETRY_EVERY, studio) != "publicado"  # the slot is done
+
+
+def test_refresh_metrics_matches_rows_and_keeps_last_read_when_empty(tmp_store):
+    post = ready_post()
+    lifecycle.start_publishing(post["id"])
+    lifecycle.published(post["id"], "https://www.tiktok.com/@yo/photo/1", "ok")
+    row = {"description": "Primera línea", "url": "https://www.tiktok.com/@yo/photo/1", "date": "", "views": 50,
+           "likes": 5, "comments": 1, "shares": 0}
+    studio = tiktok.FakeStudio(metrics=[{"rows": [row]}, {"rows": [], "message": "Chrome no conectado"},
+                                        tiktok.TikTokError("Claude devolvió un error")])
+    assert publisher.refresh_metrics(studio)["matched"] == 1
+    assert store.load_post(post["id"])["metrics"]["views"] == 50
+    with pytest.raises(tiktok.TikTokError, match="Chrome no conectado"):
+        publisher.refresh_metrics(studio)
+    assert store.load_post(post["id"])["metrics"]["views"] == 50
+    with pytest.raises(tiktok.TikTokError):
+        publisher.refresh_metrics(studio)
+    assert studio.metrics_reads == 3
+
+
+def test_rehearsal_uploads_without_publishing(tmp_store):
+    post = ready_post()
+    studio = tiktok.FakeStudio(uploads=[{"sound_added": True, "message": "Todo bien."}])
+    publisher.rehearse(post["id"], studio)
+    after = store.load_post(post["id"])
+    assert studio.uploads == [(post["id"], True)] and after["status"] == "listo"
+    assert after["log"][-1]["message"] == "Ensayo terminado (con sonido). Todo bien."
+
+
+# ---------- post lifecycle ----------
+
+def ready_post(topic="Tema"):
+    post = store.new_post(topic, {"slides": [], "caption": "Primera línea", "hashtags": []})
+    return lifecycle.rendered(post["id"], ["x.png"], None, [])
+
+
+def test_rendered_puts_drafts_in_the_queue_but_not_published_posts(tmp_store):
+    post = ready_post()
+    assert post["status"] == "listo" and lifecycle.queue(store.list_posts())[0]["id"] == post["id"]
+    lifecycle.start_publishing(post["id"])
+    lifecycle.published(post["id"], "https://www.tiktok.com/@yo/photo/1", "ok")
+    again = lifecycle.rendered(post["id"], ["y.png"], None, [])
+    assert again["status"] == "publicado" and again["slides"] == ["y.png"]
+    assert lifecycle.queue(store.list_posts()) == []
+
+
+def test_start_publishing_sets_or_keeps_the_sound(tmp_store):
+    post = ready_post()
+    started = lifecycle.start_publishing(post["id"], sound={"name": "Phantom", "artist": "EsDeeKid"}, reason="pedido")
+    assert started["status"] == "publicando" and started["sound"] == "Phantom" and started["sound_artist"] == "EsDeeKid"
+    again = lifecycle.start_publishing(post["id"])  # the background job, after the dashboard chose the sound
+    assert again["sound"] == "Phantom" and lifecycle.publishing(store.list_posts())[0]["id"] == post["id"]
+    assert lifecycle.start_publishing(post["id"], sound=None)["sound"] is None
+
+
+def test_published_clears_failures(tmp_store):
+    post = ready_post()
+    lifecycle.publish_failed(post["id"], "Chrome no conectado")
+    lifecycle.start_publishing(post["id"])
+    done = lifecycle.published(post["id"], "", "Listo")
+    assert done["status"] == "publicado" and done["failed_attempts"] == 0 and done["last_error"] is None
+    assert done["tiktok_url"] is None and done["published_at"]
+    assert lifecycle.published_posts(store.list_posts())[0]["id"] == post["id"]
+
+
+def test_requeue_starts_a_fresh_run_of_attempts(tmp_store):
+    post = ready_post()
+    for _ in range(lifecycle.MAX_PUBLISH_ATTEMPTS):
+        lifecycle.publish_failed(post["id"], "Chrome no conectado")
+    assert store.load_post(post["id"])["status"] == "error"
+    back = lifecycle.requeue(post["id"], "Vuelta a la cola a mano")
+    assert back["status"] == "listo" and back["failed_attempts"] == 0 and back["last_error"] is None
+    # A fresh run: it takes the full number of failures again before it gives up.
+    assert lifecycle.publish_failed(post["id"], "otra vez")["status"] == "listo"
+
+
+def test_rendering_a_post_that_gave_up_requeues_it(tmp_store):
+    post = ready_post()
+    for _ in range(lifecycle.MAX_PUBLISH_ATTEMPTS):
+        lifecycle.publish_failed(post["id"], "falló")
+    again = lifecycle.rendered(post["id"], ["x.png"], None, [])
+    assert again["status"] == "listo" and again["failed_attempts"] == 0
+
+
+def test_invalid_transitions_are_rejected(tmp_store):
+    post = ready_post()
+    lifecycle.start_publishing(post["id"])
+    with pytest.raises(lifecycle.TransitionError):
+        lifecycle.requeue(post["id"])  # still publishing: mark it as an error first
+    assert lifecycle.mark_error(post["id"], "Marcado como error a mano")["status"] == "error"
+    assert lifecycle.to_review(store.list_posts())[0]["id"] == post["id"]
+    lifecycle.published(post["id"], "u", "ok")  # it did go out after all
+    for move in (lambda: lifecycle.requeue(post["id"]), lambda: lifecycle.mark_error(post["id"], "x"),
+                 lambda: lifecycle.start_publishing(post["id"]), lambda: lifecycle.publish_failed(post["id"], "x")):
+        with pytest.raises(lifecycle.TransitionError):
+            move()
+    assert store.load_post(post["id"])["status"] == "publicado"
+
+
+def test_publish_without_slides_is_an_error(tmp_store):
+    post = store.new_post("Tema", {"slides": [], "caption": "c", "hashtags": []})
+    assert publisher.publish(post["id"])["status"] == "error"
+
+
+def test_rehearsal_keeps_the_status(tmp_store):
+    post = ready_post()
+    assert lifecycle.start_rehearsal(post["id"])["rehearsing"] is True
+    done = lifecycle.end_rehearsal(post["id"], "Ensayo terminado")
+    assert done["rehearsing"] is False and done["status"] == "listo" and done["log"][-1]["message"] == "Ensayo terminado"
+
+# ---------- background jobs ----------
+
+DEAD_PID = 2**31 - 1  # no process has this id
+
+
+def write_job(kind, **fields):
+    store.write_json(jobs.path(kind), {"state": "running", "started": store.now(), "heartbeat": store.now(), **fields})
+
+
+def test_job_that_never_ran_is_idle(tmp_store):
+    assert jobs.status("metrics") == {"state": "idle"} and not jobs.running("create")
+
+
+def test_metrics_job_records_done_then_error(tmp_store):
+    studio = tiktok.FakeStudio(metrics=[{"rows": [{"description": "x", "url": "", "views": 1}], "message": "ok"},
+                                        {"rows": [], "message": "Chrome no conectado"}])
+    jobs.run("metrics", studio=studio)
+    done = jobs.status("metrics")
+    assert done["state"] == "done" and done["read"] == 1 and done["message"] == "ok" and done["finished"]
+    with pytest.raises(tiktok.TikTokError):
+        jobs.run("metrics", studio=studio)
+    failed = jobs.status("metrics")
+    assert failed["state"] == "error" and failed["message"] == "Chrome no conectado" and not failed.get("stale")
+
+
+def test_publish_job_returns_the_post_and_records_its_status(tmp_store):
+    post = ready_post()
+    result = jobs.run("publish", post["id"], studio=tiktok.FakeStudio())
+    assert result["status"] == "publicado"
+    job = jobs.status("publish")
+    assert job["state"] == "done" and job["post_id"] == post["id"] and job["status"] == "publicado"
+
+
+def test_create_job_reports_progress_and_partial_failures(tmp_store, monkeypatch):
+    seen = []
+    outcomes = iter([ValueError("No hay fotos"), {"id": "p1", "topic": "Uno"}, {"id": "p2", "topic": "Dos"}])
+
+    def fake_create_auto():
+        seen.append(jobs.status("create"))  # what the dashboard sees while it runs
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(create, "create_auto", fake_create_auto)
+    assert jobs.run("create", "3")["id"] == "p2"
+    assert [(s["state"], s["total"], s["done"], s["failed"]) for s in seen] == [
+        ("running", 3, 0, 0), ("running", 3, 0, 1), ("running", 3, 1, 1)]
+    done = jobs.status("create")
+    assert done["state"] == "done" and done["topics"] == ["Uno", "Dos"] and done["topic"] == "Dos"
+    assert done["message"] == "No hay fotos"
+
+
+def test_create_job_fails_when_no_video_was_made(tmp_store, monkeypatch):
+    monkeypatch.setattr(create, "create_auto", lambda: (_ for _ in ()).throw(ValueError("Sin fotos")))
+    with pytest.raises(RuntimeError):
+        jobs.run("create", "2")
+    job = jobs.status("create")
+    assert job["state"] == "error" and job["message"] == "Sin fotos | Sin fotos" and job["failed"] == 2
+
+
+def test_running_job_is_stale_when_its_process_is_gone(tmp_store):
+    import os
+    write_job("publish", pid=os.getpid())
+    assert jobs.status("publish")["state"] == "running"
+    write_job("publish", pid=DEAD_PID)
+    job = jobs.status("publish")
+    assert job["state"] == "error" and job["stale"] and job["message"] == jobs.STALE_MESSAGE
+
+
+def test_launched_job_that_never_came_up_is_stale(tmp_store):
+    write_job("create", pid=None)
+    now = datetime.now().astimezone()
+    assert jobs.status("create", now)["state"] == "running"  # still starting
+    assert jobs.status("create", now + jobs.STARTUP_GRACE + timedelta(seconds=1))["state"] == "error"
+
+
+def test_silent_job_is_stale_even_if_its_process_lives(tmp_store):
+    import os
+    write_job("metrics", pid=os.getpid())
+    now = datetime.now().astimezone()
+    assert jobs.running("metrics", now + jobs.MAX_SILENCE - timedelta(minutes=1))
+    assert not jobs.running("metrics", now + jobs.MAX_SILENCE + timedelta(minutes=1))
+
+
+def test_old_state_files_without_pid_or_heartbeat_are_understood(tmp_store):
+    store.write_json(jobs.path("create"), {"state": "running", "started": "2026-01-01T10:00:00-03:00", "total": 1})
+    assert jobs.status("create")["state"] == "error"
+
+
+def test_start_refuses_a_job_that_is_already_running(tmp_store):
+    import os
+    write_job("metrics", pid=os.getpid())
+    with pytest.raises(jobs.JobBusy):
+        jobs.start("metrics")
+
+
+def test_post_left_publishing_by_a_dead_job_goes_to_review(tmp_store):
+    post = ready_post()
+    lifecycle.start_publishing(post["id"])
+    now = datetime.now().astimezone()
+    assert jobs.release_stuck_publishing(now) == []  # it just started: its job may still be coming up
+    import os
+    write_job("publish", pid=os.getpid(), post_id=post["id"])
+    later = now + jobs.STARTUP_GRACE + timedelta(minutes=1)
+    assert jobs.release_stuck_publishing(later) == []  # its job is alive
+    write_job("publish", pid=DEAD_PID, post_id=post["id"])
+    released = jobs.release_stuck_publishing(later)
+    assert [p["id"] for p in released] == [post["id"]]
+    after = store.load_post(post["id"])
+    assert after["status"] == "error" and lifecycle.to_review(store.list_posts())[0]["id"] == post["id"]
+
+
+def test_post_that_may_be_on_tiktok_is_checked_before_publishing_again(tmp_store):
+    config = store.load_config()
+    post = ready_post()
+    assert "Un intento anterior" not in tiktok.publish_prompt(store.load_post(post["id"]), config)
+    # Its publish run was cut halfway, then you put it back in the queue by hand.
+    lifecycle.start_publishing(post["id"])
+    lifecycle.mark_error(post["id"], "El proceso que publicaba se cortó")
+    back = lifecycle.requeue(post["id"])
+    assert back["failed_attempts"] == 0
+    assert "Un intento anterior" in tiktok.publish_prompt(back, config)
+    assert "Un intento anterior" not in tiktok.publish_prompt(back, config, dry_run=True)
+    done = lifecycle.published(post["id"], "https://www.tiktok.com/@yo/photo/1", "Listo")
+    assert "Un intento anterior" not in tiktok.publish_prompt(done, config)
+
+
+def test_running_job_keeps_reporting_while_it_works(tmp_store, monkeypatch):
+    import threading
+    monkeypatch.setattr(jobs, "HEARTBEAT_EVERY", timedelta(milliseconds=20))
+    beats, release = [], threading.Event()
+
+    class SlowStudio(tiktok.FakeStudio):
+        def read_metrics(self, config):
+            first = jobs.status("metrics")["heartbeat"]
+            for _ in range(200):  # a long Chrome run that says nothing until it ends
+                if jobs.status("metrics")["heartbeat"] != first:
+                    beats.append(True)
+                    break
+                release.wait(0.02)
+            return {"rows": [{"description": "x", "url": "", "views": 1}], "message": ""}
+
+    jobs.run("metrics", studio=SlowStudio())
+    assert beats, "the heartbeat didn't move while the job was working"
+    assert jobs.status("metrics")["state"] == "done"
