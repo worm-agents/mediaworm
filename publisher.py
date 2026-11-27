@@ -1,7 +1,7 @@
 """Publishes posts and reads their metrics on TikTok, through a TikTok Studio adapter (tiktok.py).
 
-It runs as a background job (jobs.py) so the dashboard stays responsive (a post takes a few minutes).
-Nothing is published unless you press Publicar in the dashboard or turn the automation on.
+It runs as a background job (jobs.py) so the app stays responsive (a post takes a few minutes).
+Nothing is published unless the worm is running (not paused) or you ask for it.
 """
 
 from __future__ import annotations

@@ -42,7 +42,7 @@ def write_json(path: Path, value) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(value, handle, ensure_ascii=False, indent=2)
     # On Windows the rename is refused while another process or thread has the target open for reading
-    # (the dashboard polling a job's state): that lasts milliseconds, so try again briefly.
+    # (the app polling a job's state): that lasts milliseconds, so try again briefly.
     for attempt in range(50):
         try:
             os.replace(tmp, path)
@@ -193,7 +193,7 @@ def log(post: dict, message: str) -> None:
 
 
 def update_post(post_id: str, **changes) -> dict:
-    """Reloads the post before changing it, so a background job and the dashboard don't overwrite each other.
+    """Reloads the post before changing it, so a background job and the app don't overwrite each other.
     Raw write: status changes go through lifecycle.py."""
     post = load_post(post_id)
     if post is None:

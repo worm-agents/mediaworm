@@ -459,7 +459,7 @@ def test_start_publishing_sets_or_keeps_the_sound(tmp_store):
     post = ready_post()
     started = lifecycle.start_publishing(post["id"], sound={"name": "Phantom", "artist": "EsDeeKid"}, reason="pedido")
     assert started["status"] == "publicando" and started["sound"] == "Phantom" and started["sound_artist"] == "EsDeeKid"
-    again = lifecycle.start_publishing(post["id"])  # the background job, after the dashboard chose the sound
+    again = lifecycle.start_publishing(post["id"])  # the background job, after the app chose the sound
     assert again["sound"] == "Phantom" and lifecycle.publishing(store.list_posts())[0]["id"] == post["id"]
     assert lifecycle.start_publishing(post["id"], sound=None)["sound"] is None
 
@@ -557,7 +557,7 @@ def test_create_job_reports_progress_and_partial_failures(tmp_store, monkeypatch
     outcomes = iter([ValueError("No hay fotos"), {"id": "p1", "topic": "Uno"}, {"id": "p2", "topic": "Dos"}])
 
     def fake_create_auto(report=None, finder=None):
-        seen.append(jobs.status("create"))  # what the dashboard sees while it runs
+        seen.append(jobs.status("create"))  # what the app sees while it runs
         outcome = next(outcomes)
         if isinstance(outcome, Exception):
             raise outcome

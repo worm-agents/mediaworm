@@ -1,4 +1,4 @@
-﻿# Abre el tablero de MediaWorm; si no esta corriendo, lo levanta primero (sin ventana). Sirve para un acceso directo.
+﻿# Abre la app de MediaWorm; si no esta corriendo, la levanta primero (sin ventana). Sirve para un acceso directo.
 $root = $PSScriptRoot
 $url = 'http://127.0.0.1:8502'
 

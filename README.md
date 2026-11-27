@@ -1,26 +1,26 @@
 # MediaWorm 🪱
 
-Tablero local para crear carruseles de fotos para TikTok: elegís fotos (por ejemplo, de Pinterest), Claude escribe los textos, MediaWorm arma los slides y Claude in Chrome los publica en tu cuenta cuando vos lo aprobás.
+Un gusano que maneja solo tu cuenta de TikTok de carruseles de fotos. Elige el tema, consigue las fotos (de tu biblioteca o de Pinterest), Claude escribe los textos, MediaWorm arma los slides y Claude in Chrome los publica en tu cuenta en los horarios que le digas. Vos lo dirigís con unas pocas perillas y mirás qué hace.
 
 Es parte de [Worm Agents](https://worm-agents.com), una familia de agentes de IA open source.
 
-> **English:** MediaWorm is a local, Windows-only dashboard (Streamlit) that turns pictures (e.g. from Pinterest) into TikTok photo carousels: Claude writes the text through the Claude Code CLI, Playwright renders 1080×1920 slides in TikTok's safe area, and Claude in Chrome uploads them to TikTok Studio in your own browser and reads back the metrics. The UI and prompts are in Spanish.
+> **English:** MediaWorm is a local, Windows-only app (FastAPI + a plain JS page) that runs a TikTok photo-carousel account on autopilot: a scheduled "pass" picks topics, gets pictures (library or Pinterest), has Claude write the text through the Claude Code CLI, renders 1080×1920 slides with Playwright in TikTok's safe area, and publishes them with Claude in Chrome in your own browser at the times you set, keeping a buffer of ready posts and reading back the metrics. The UI and prompts are in Spanish.
 
 ## Qué hace
 
-- **Biblioteca de fotos**: pegás links de Pinterest (pin, pin.it o i.pinimg.com) y baja la foto en tamaño original. También podés subir archivos.
-- **Escribe el carrusel**: le das un tema y Claude escribe el gancho, los slides, el cierre, la descripción y los hashtags, siguiendo el nicho, el tono y las instrucciones de tu cuenta. Después editás todo.
-- **Arma los slides**: cada foto a pantalla completa con texto estilo TikTok (cajas blancas, palabras resaltadas con `*asteriscos*`), siempre dentro de la zona que TikTok no tapa. Si un texto no entra, lo achica; si igual no entra, te avisa.
-- **Música**: o un sonido de TikTok que Claude busca por nombre en el editor (se publica como carrusel de fotos), o un MP3 tuyo (MediaWorm arma un video con ffmpeg).
-- **Publica con Claude in Chrome**: Claude abre TikTok Studio en tu Chrome, sube las fotos, escribe la descripción, pone el sonido y publica. Antes podés hacer un **ensayo** que hace todo menos publicar.
-- **Métricas**: Claude lee vistas, me gusta, comentarios y compartidos de TikTok Studio y los muestra en el resumen.
+- **Trabaja solo**: cada pocos minutos el gusano hace una **pasada**. Publica si llegó un horario, arma posts nuevos si la cola bajó del **colchón**, revisa tus tableros de Pinterest y lee las métricas.
+- **Elige el tema**: según tu nicho, el contexto de la cuenta, el **rumbo** que le marques y sin repetir lo que ya publicó.
+- **Consigue las fotos**: elige de tu biblioteca (prefiere las que no usó) o, con la búsqueda automática prendida, busca en Pinterest con tu Chrome. Los tableros que le pases los revisa una vez por día y baja los pines nuevos.
+- **Escribe y arma los slides**: el gancho, los slides, el cierre, la descripción y los hashtags, siguiendo tu tono e instrucciones. Cada foto a pantalla completa con texto estilo TikTok (cajas blancas, palabras resaltadas con `*asteriscos*`), siempre dentro de la zona que TikTok no tapa.
+- **Publica con Claude in Chrome**: abre TikTok Studio en tu Chrome, sube las fotos, escribe la descripción, pone el sonido (rotándolos) y publica. También puede ir como video con un MP3 tuyo (con ffmpeg).
+- **Te cuenta qué hace**: en primera persona ("Estoy armando un video nuevo: escribiendo los textos"), con un registro de todo y avisos cuando necesita algo de vos (por ejemplo, que conectes Chrome).
 
 Todo corre en tu computadora. No hay servidor ni cuenta de MediaWorm.
 
 ## ⚠️ Antes de usarlo
 
-- **Nada se publica sin tu OK**: hay que tildar la confirmación y tocar **Publicar en TikTok** en cada publicación.
-- Claude usa tu Chrome con tu sesión de TikTok. Solo tiene permitidas las herramientas del navegador, trabaja en pestañas propias y tiene instrucciones de no tocar nada más de la cuenta.
+- **Cuando lo reanudás, publica solo** en tus horarios. Arranca en pausa. Para probar, poné la visibilidad en **Solo yo** en Ajustes.
+- Claude usa tu Chrome con tu sesión de TikTok (y de Pinterest, si buscás fotos). Solo tiene permitidas las herramientas del navegador, trabaja en pestañas propias y tiene instrucciones de no tocar nada más de la cuenta.
 - Las fotos de Pinterest son de sus autores. La biblioteca (`data/`) está en `.gitignore` y nunca se sube. Usalas bajo tu responsabilidad.
 - Automatizar TikTok puede ir contra sus términos de uso. Publicá con moderación.
 - El software se entrega «tal cual» (ver [LICENSE](LICENSE)).
@@ -42,60 +42,79 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m playwright install chromium
 ```
 
-## Abrir el tablero
+## Abrir la app
 
 ```powershell
 .\start.ps1
 ```
 
-Abrí `http://127.0.0.1:8502`. El tablero solo escucha en tu computadora. `abrir_tablero.ps1` lo levanta sin ventana si no está corriendo y lo abre; sirve para un acceso directo.
+Abrí `http://127.0.0.1:8502`. La app solo escucha en tu computadora. `abrir_tablero.ps1` la levanta sin ventana si no está corriendo y la abre en el navegador; sirve para un acceso directo.
+
+Para que el gusano trabaje solo hace falta la tarea de Windows que corre las pasadas: instalala desde **Ajustes → Ritmo** (o con `.\install_task.ps1`). Corre mientras tu sesión de Windows está abierta; Chrome tiene que estar abierto.
 
 ## Cómo se usa
 
-1. **Configuración**: tu usuario de TikTok, el nicho, el tono y, si querés, un cierre que promocione tu marca o tu app.
-2. **Imágenes**: pegá links de Pinterest o subí fotos. Mejor verticales, de al menos 1080 px de ancho y con espacio libre donde va el texto.
-3. **Crear**: escribí el tema, elegí las fotos en orden y tocá **Crear con Claude**. Claude escribe los textos, MediaWorm arma los slides y el video queda en la cola.
-4. **Resumen**: **Subir video** te deja elegir uno de la cola y el sonido, y lo publica. **Actualizar métricas** trae los números de toda la cuenta desde TikTok Studio.
-5. **Publicaciones**: la automatización. Cuántas por día, a qué hora, qué días, la lista de sonidos y cómo rotan, y la cola. Para que publique sola, prendé **Publicar solo** e instalá la tarea de Windows (corre `automation.py` cada 10 minutos mientras tu sesión está abierta; Chrome tiene que estar abierto).
+1. **Ajustes**: tu usuario de TikTok, el nicho, el contexto de la cuenta, el tono y, si querés, un cierre que promocione tu marca. También los sonidos de TikTok y cómo rotan, la visibilidad, los modelos de Claude y cada cuánto pasa el gusano. Instalá la tarea de Windows.
+2. **Fotos**: subí fotos, pegá links de Pinterest o agregá tableros. Si querés que busque fotos solo en Pinterest para cada tema, prendé la **búsqueda automática**.
+3. **Gusano**: la pantalla principal.
+   - Arriba, qué está haciendo y qué sigue, y el botón para **pausarlo o reanudarlo**.
+   - **Lo que viene**: el post que está armando (tema, fotos, texto, slides) y la cola con la hora en que sale cada uno. Podés verlo y editar sus textos, pedirle que lo **rehaga** o **descartarlo** (arma otro para mantener el colchón). Con **Meter uno mío** elegís el tema y las fotos vos.
+   - **Perillas**: los horarios, los días, el rumbo y el colchón.
+   - **Para revisar**: los posts cuya publicación falló. Revisá en TikTok Studio que no hayan salido y volvelos a la cola o descartalos.
+   - **Lo que hice**: el registro de todo.
+4. **Resultados**: las vistas, los me gusta y la interacción de toda la cuenta según TikTok Studio, y las métricas de cada video. **Actualizar métricas** las lee en el momento.
 
-Publicar tarda unos minutos y corre en segundo plano: podés seguir usando el tablero. Dejá Chrome abierto mientras tanto. Lo que pasó queda en `data/publicador.log` y, para la automatización, en **Publicaciones → Actividad** y `data/automatizacion.log`.
+Lo que pasa queda también en `data/actividad.jsonl`, `data/automatizacion.log` (las pasadas) y `data/publicador.log` (los trabajos en segundo plano).
 
 ## Configuración
 
-Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en `config.example.json`.
+Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en `config.example.json`. Todo se cambia desde la app.
 
 | Opción | Qué hace |
 | --- | --- |
 | `account.tiktok_handle` | Tu usuario. Claude comprueba que sea la cuenta abierta antes de publicar. |
-| `account.niche`, `tone`, `instructions` | Lo que Claude tiene en cuenta al escribir. |
+| `account.niche`, `context`, `tone`, `instructions` | Lo que Claude tiene en cuenta al elegir temas y escribir. |
 | `carousel.slides` | Cantidad de slides (3–10): gancho, desarrollo y cierre. |
 | `carousel.text_position` | Dónde va el texto por defecto: `top`, `center` o `bottom`. |
 | `carousel.fixed_hashtags` | Hashtags que van en todas las publicaciones. |
 | `carousel.closing` | Si el último slide promociona algo: `brand` y el `link` que se muestra. |
 | `music.mode` | `tiktok` (sonido de TikTok por nombre) o `mp3` (video con `mp3` de `data/musica/`). |
 | `music.sounds`, `rotation` | Los sonidos de TikTok y cómo rotan: `order` (el que hace más que no se usa), `random` o `fixed`. |
-| `automation` | `enabled`, `times` (horarios), `days` (0 = lunes) y `metrics_every_hours`. |
 | `music.seconds_per_slide` | Duración de cada slide en el video (modo MP3). |
-| `publishing.visibility` | `everyone` o `self` (solo vos, para probar). |
+| `publishing.visibility`, `allow_comments` | `everyone` o `self` (solo vos, para probar), y si se permiten comentarios. |
 | `models.writer`, `models.browser` | Modelo de Claude para escribir y para usar Chrome. |
+| `worm.paused` | Si el gusano está en pausa (arranca así). |
+| `worm.times`, `days` | Los horarios de publicación y los días (0 = lunes). |
+| `worm.rumbo` | Hacia dónde querés que vayan los temas ahora. |
+| `worm.buffer` | El colchón: cuántos posts listos mantiene en la cola. |
+| `worm.pass_every_minutes` | Cada cuánto corre la pasada (la tarea de Windows). |
+| `worm.metrics_every_hours` | Cada cuánto lee las métricas solo (`0` = solo a mano). |
+| `photos.auto_search`, `boards` | Si busca fotos en Pinterest para cada tema, y los tableros que revisa. |
 
 ## Archivos
 
 | Archivo | Para qué |
 | --- | --- |
-| `app.py` | El tablero (Streamlit). |
-| `create.py` | Crea un carrusel en un paso: Claude escribe los textos (o también elige el tema y las fotos), se guarda la publicación y se arman los slides, así queda en la cola. |
-| `writer.py` | Los prompts para que Claude escriba el carrusel o elija tema y fotos, y cómo su respuesta se vuelve un carrusel. |
+| `web.py` | La app: un servidor FastAPI con la API JSON que usa la página. |
+| `web/` | La página: `index.html`, `app.js` (pantalla Gusano), `screens.js` (Resultados, Fotos y Ajustes) y `app.css`. |
+| `automation.py` | La pasada del gusano: publicar en horario, mantener el colchón, revisar tableros y leer métricas (lo corre la tarea de `install_task.ps1`). |
+| `worm.py` | El estado del gusano, sus problemas, lo que dice en primera persona y el registro de actividad. |
+| `create.py` | Crea un carrusel: elige tema y fotos (si no se los das), Claude escribe los textos, se guarda y se arman los slides. También rehacer y editar textos. |
+| `writer.py` | Los prompts para que Claude elija tema y fotos y escriba el carrusel, y cómo su respuesta se vuelve un carrusel. |
+| `photos.py` | De dónde salen las fotos: biblioteca, búsqueda en Pinterest y tableros, y cuáles se usaron. |
+| `pinterest.py` | Baja fotos de Pinterest y lee tableros y búsquedas con Claude in Chrome (o con un Pinterest falso para los tests). |
 | `deck.py` | Reglas del carrusel: tipos de slide, límites de caracteres, hashtags. |
 | `render.py` | Arma los PNG con Playwright y el video con ffmpeg (`python render.py <id>`). |
-| `pinterest.py` | Baja fotos de Pinterest. |
 | `publisher.py` | Publica, ensaya y lee métricas en TikTok. |
-| `jobs.py` | Los trabajos en segundo plano (crear videos, leer métricas, publicar, ensayar): los lanza, guarda su estado en `data/` y se da cuenta si un proceso se cortó (`python jobs.py publish <id>`, `python jobs.py rehearse <id>`, `python jobs.py create [cantidad]`, `python jobs.py metrics`). |
 | `tiktok.py` | TikTok Studio: subir una publicación y leer métricas. Con Claude in Chrome (los prompts viven acá) o con un TikTok falso para los tests. |
-| `automation.py` | Publica la cola en los horarios y rota los sonidos (lo corre la tarea de `install_task.ps1`). |
+| `jobs.py` | Los trabajos en segundo plano (crear videos, leer métricas, publicar, ensayar): los lanza, guarda su estado en `data/` y se da cuenta si un proceso se cortó (`python jobs.py publish <id>`, `python jobs.py rehearse <id>`, `python jobs.py create [cantidad]`, `python jobs.py metrics`). |
 | `lifecycle.py` | Los estados de una publicación (borrador, lista, publicando, publicada, error), los reintentos y la cola. |
-| `settings.py` | Ordena la configuración al leerla: pasa el sonido único de configuraciones viejas a la lista de sonidos, limita la cantidad de slides y corrige valores que no existen. |
+| `settings.py` | Ordena la configuración al leerla: migra configuraciones viejas, limita valores y corrige los que no existen. |
 | `store.py` | Guarda todo en `config.json` y `data/`. |
+| `start.ps1`, `abrir_tablero.ps1`, `launcher.pyw` | Levantan la app: con ventana, o sin ventana y abriendo el navegador. |
+| `install_task.ps1` | Instala la tarea de Windows que corre las pasadas. |
+
+Las palabras del dominio (gusano, pasada, colchón, rumbo…) están en [GLOSSARY.md](GLOSSARY.md).
 
 ## Tests
 

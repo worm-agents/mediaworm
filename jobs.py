@@ -150,7 +150,7 @@ def _create(args: list[str], finder: pinterest.Finder, progress: Callable[..., N
             topics.append(last["topic"])
             worm.log(f"Armé «{last['topic']}» y quedó en la cola", kind="creado", post_id=last["id"])
             worm.clear_problem("claude")
-        except Exception as exc:  # noqa: BLE001 - the dashboard shows whatever went wrong
+        except Exception as exc:  # noqa: BLE001 - the app shows whatever went wrong
             errors.append(str(exc)[:400])
             _worm_failed("create", str(exc), FAILED["create"])
         progress(done=len(topics), failed=len(errors), topics=topics, errors=errors)
@@ -256,7 +256,7 @@ def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME, finder: pi
 
     try:
         result = _work(kind, list(args), studio, finder, progress)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded for the dashboard, then raised
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded for the app, then raised
         finish({**job, "state": "error", "finished": store.now(), "message": str(exc)[:400]})
         if kind != "create":  # create already told the worm about each failed video
             _worm_failed(kind, str(exc), FAILED[kind], args[0] if args else None)
@@ -271,7 +271,7 @@ def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME, finder: pi
 
 
 def start(kind: str, *args: str) -> None:
-    """Launches `python jobs.py <kind> <args>` detached from the dashboard, logging to data/publicador.log.
+    """Launches `python jobs.py <kind> <args>` detached from the app, logging to data/publicador.log.
     The job shows as running right away; if its process never comes up, status() turns it into an error."""
     if running(kind):
         raise JobBusy(f"Ya hay un trabajo «{kind}» en curso")

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import store
 
-# Post statuses, in the order a post goes through them, with their label in the dashboard.
+# Post statuses, in the order a post goes through them, with their label in the app.
 STATUSES = {
     "borrador": "Borrador",
     "listo": "Listo para publicar",
@@ -100,7 +100,7 @@ def start_publishing(post_id: str, sound=_UNCHANGED, reason: str = "Claude in Ch
 
 
 def published(post_id: str, url: str | None, message: str) -> dict:
-    """TikTok confirmed it. Accepted from any state: it is on TikTok whatever the dashboard thought."""
+    """TikTok confirmed it. Accepted from any state: it is on TikTok whatever the app thought."""
     _load(post_id, tuple(STATUSES), "marcar como publicada")
     return store.update_post(post_id, status="publicado", published_at=store.now(), tiktok_url=url or None,
                              last_error=None, failed_attempts=0, **{MAY_BE_ON_TIKTOK: False}, log_message=f"Publicado. {message}")

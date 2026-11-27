@@ -5,7 +5,7 @@ What it fixes:
 - the single `music.tiktok_sound` of older configs becomes the first entry of `music.sounds`;
 - every sound has a name, an artist ("" if none) and `active`;
 - `carousel.slides` is a whole number with room for one point between the hook and the closing, never over the maximum;
-- choices the dashboard shows as lists (rotation, mode, positions…) fall back to the default if unknown;
+- choices the app shows as lists (rotation, mode, positions…) fall back to the default if unknown;
 - `music.seconds_per_slide` is a positive number;
 - the old `automation` section becomes `worm` (`enabled: false` → `paused: true`); times are "HH:MM", sorted and
   unique, days are 0–6, `buffer` and `pass_every_minutes` are at least 1;

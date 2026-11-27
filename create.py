@@ -8,7 +8,7 @@ Either way the post ends up rendered and in the queue (see lifecycle.rendered):
 and an existing post can be written again (rewrite) or have its texts edited by hand (edit_texts).
 
 Errors come out as llm.LLMError, render.RenderError or ValueError, with a message in Spanish. If rendering
-fails the draft stays saved, so it can be fixed and rendered again from the dashboard.
+fails the draft stays saved, so it can be fixed and rendered again from the app.
 """
 
 from __future__ import annotations
