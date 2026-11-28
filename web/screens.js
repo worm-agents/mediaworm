@@ -271,6 +271,34 @@ $("task-toggle").addEventListener("click", async () => {
   finally { $("task-toggle").disabled = false; }
 });
 
+function serverMessage(text) {
+  $("server-message").textContent = text;
+  $("server-message").hidden = false;
+}
+
+$("server-restart").addEventListener("click", async () => {
+  if (settingsDirty && !confirm("Hay ajustes sin guardar y se pierden al reiniciar. ¿Reinicio igual?")) return;
+  $("server-restart").disabled = $("server-stop").disabled = true;
+  try { await api("POST", "/api/server/restart"); } catch (err) { alert(err.message); return; }
+  serverMessage("Reiniciando…");
+  await new Promise((r) => setTimeout(r, 1500));
+  for (let i = 0; i < 60; i++) {
+    try {
+      if ((await fetch("/api/settings")).ok) { settingsDirty = false; location.reload(); return; }
+    } catch { /* still down */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  serverMessage("No volvió a arrancar. Mirá data/tablero.log o abrila con abrir_tablero.ps1.");
+});
+
+$("server-stop").addEventListener("click", async () => {
+  if (!confirm("¿Apago la app? Para volver a abrirla usá abrir_tablero.ps1 o start.ps1.")) return;
+  try { await api("POST", "/api/server/stop"); } catch (err) { alert(err.message); return; }
+  settingsDirty = false;
+  $("server-restart").disabled = $("server-stop").disabled = true;
+  serverMessage("Apagada. Podés cerrar esta pestaña.");
+});
+
 window.addEventListener("beforeunload", (e) => { if (settingsDirty) e.preventDefault(); });
 
 onShow.resultados = loadResults;

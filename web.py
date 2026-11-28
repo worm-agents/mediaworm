@@ -8,7 +8,11 @@ Long actions (writing a post again, making one of yours) run in the request and 
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -596,6 +600,35 @@ def uninstall_task() -> dict:
     automation.uninstall_task()
     _task["checked"] = 0.0
     return {"installed": False}
+
+
+# ---------- server ----------
+
+ROOT = Path(__file__).resolve().parent
+# Time the answer gets to reach the page before the server goes away.
+EXIT_DELAY = 0.5
+
+
+def _exit_soon() -> None:
+    threading.Timer(EXIT_DELAY, lambda: os._exit(0)).start()
+
+
+@app.post("/api/server/restart")
+def restart_server() -> dict:
+    """Starts launcher.pyw (it waits for the port to be free, then serves the code as it is on disk) and exits."""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([str(pythonw if pythonw.exists() else sys.executable), str(ROOT / "launcher.pyw")], cwd=ROOT,
+                     creationflags=flags, close_fds=True)
+    _exit_soon()
+    return {"restarting": True}
+
+
+@app.post("/api/server/stop")
+def stop_server() -> dict:
+    """Turns the app off. The worm keeps going through the Windows task, which doesn't need the app."""
+    _exit_soon()
+    return {"stopped": True}
 
 
 # ---------- files ----------

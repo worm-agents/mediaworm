@@ -215,6 +215,13 @@
           <select id="s-metrics" data-path="worm.metrics_every_hours"><option value="0">Nunca (solo a mano)</option><option value="6">Cada 6 horas</option><option value="12">Cada 12 horas</option><option value="24">Una vez por día</option></select>
           <p id="task-status" class="hint"></p>
           <button type="button" id="task-toggle" class="secondary"></button>
+          <h2 class="spaced">App</h2>
+          <p class="hint">Reiniciar carga los cambios del código. Apagar cierra esta página; el gusano sigue con la tarea de Windows.</p>
+          <div class="inline-form">
+            <button type="button" id="server-restart" class="secondary">Reiniciar la app</button>
+            <button type="button" id="server-stop" class="secondary">Apagar la app</button>
+          </div>
+          <p id="server-message" class="muted" hidden></p>
         </section>
       </div>
       <div class="save-bar">

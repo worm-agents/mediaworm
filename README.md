@@ -48,7 +48,7 @@ python -m venv .venv
 .\start.ps1
 ```
 
-Abrí `http://127.0.0.1:8502`. La app solo escucha en tu computadora. `abrir_tablero.ps1` la levanta sin ventana si no está corriendo y la abre en el navegador; sirve para un acceso directo.
+Abrí `http://127.0.0.1:8502`. La app solo escucha en tu computadora. `abrir_tablero.ps1` la levanta sin ventana si no está corriendo y la abre en el navegador; sirve para un acceso directo. Desde **Ajustes → App** podés reiniciarla (para que tome cambios del código) o apagarla; el gusano sigue igual, porque lo corre la tarea de Windows.
 
 Para que el gusano trabaje solo hace falta la tarea de Windows que corre las pasadas: instalala desde **Ajustes → Ritmo** (o con `.\install_task.ps1`). Corre mientras tu sesión de Windows está abierta. Si Chrome está cerrado cuando le toca usarlo, lo abre solo.
 
@@ -112,7 +112,7 @@ Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en 
 | `lifecycle.py` | Los estados de una publicación (borrador, lista, publicando, publicada, error), los reintentos y la cola. |
 | `settings.py` | Ordena la configuración al leerla: migra configuraciones viejas, limita valores y corrige los que no existen. |
 | `store.py` | Guarda todo en `config.json` y `data/`. |
-| `start.ps1`, `abrir_tablero.ps1`, `launcher.pyw` | Levantan la app: con ventana, o sin ventana y abriendo el navegador. |
+| `start.ps1`, `abrir_tablero.ps1`, `launcher.pyw` | Levantan la app: con ventana, o sin ventana y abriendo el navegador. `launcher.pyw` espera a que el puerto se libere, así sirve también para reiniciar. |
 | `install_task.ps1` | Instala la tarea de Windows que corre las pasadas. |
 
 Las palabras del dominio (gusano, pasada, colchón, rumbo…) están en [GLOSSARY.md](GLOSSARY.md).

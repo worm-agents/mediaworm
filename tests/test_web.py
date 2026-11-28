@@ -298,3 +298,13 @@ def test_the_claude_account_must_be_a_profile_with_a_session(client, monkeypatch
     data = client.put("/api/settings", json={"models": {"claude_profile": " C:/u/.claude-personal "}}).json()
     assert data["models"]["claude_profile"] == "C:/u/.claude-personal"
     assert client.put("/api/settings", json={"models": {"claude_profile": ""}}).json()["models"]["claude_profile"] == ""
+
+
+def test_the_app_restarts_or_stops_from_the_page(client, monkeypatch):
+    started, exits = [], []
+    monkeypatch.setattr(web.subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
+    monkeypatch.setattr(web, "_exit_soon", lambda: exits.append(True))
+    assert client.post("/api/server/restart").json() == {"restarting": True}
+    assert started[0][-1].endswith("launcher.pyw") and exits == [True]
+    assert client.post("/api/server/stop").json() == {"stopped": True}
+    assert len(started) == 1 and exits == [True, True]
