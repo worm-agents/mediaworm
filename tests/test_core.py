@@ -822,6 +822,19 @@ def test_photos_come_from_the_search_when_it_is_on(downloads):
     assert finder.searched == ["Baños chicos"]
 
 
+def test_search_skips_pins_already_posted(downloads, monkeypatch):
+    config = photo_config(auto_search=True)
+    finder = pinterest.FakePinterest(searches=[[pin(1), pin(2), pin(3)], [pin(1), pin(2), pin(4), pin(5), pin(6)]])
+    first = photos.photos_for("Séneca", "", config, finder, downloads)["images"]
+    store.new_post("Séneca", {"slides": [{"type": "hook", "text": "x", "image": n} for n in first],
+                              "caption": "", "hashtags": []})
+    got = photos.photos_for("Séneca", "", config, finder, downloads)
+    assert got["images"] == ["pin-4.jpg", "pin-5.jpg", "pin-6.jpg"]
+    assert finder.avoided == [[], ["1", "2", "3"]]
+    assert "no los elijas" in pinterest.search_prompt("Séneca", "", 3, ["1", "2"])
+    assert "no los elijas" not in pinterest.search_prompt("Séneca", "", 3)
+
+
 def test_browsing_opens_chrome_when_it_is_closed(monkeypatch):
     opened = []
     monkeypatch.setattr(llm, "chrome_path", lambda: "chrome.exe")

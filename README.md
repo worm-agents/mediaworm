@@ -10,7 +10,7 @@ Es parte de [Worm Agents](https://worm-agents.com), una familia de agentes de IA
 
 - **Trabaja solo**: cada pocos minutos el gusano hace una **pasada**. Publica si llegó un horario, arma posts nuevos si la cola bajó del **colchón**, revisa tus tableros de Pinterest y lee las métricas.
 - **Elige el tema**: según tu nicho, el contexto de la cuenta, el **rumbo** que le marques y sin repetir lo que ya publicó.
-- **Consigue las fotos**: elige de tu biblioteca (prefiere las que no usó) o, con la búsqueda automática prendida, busca en Pinterest con tu Chrome. Los tableros que le pases los revisa una vez por día y baja los pines nuevos.
+- **Consigue las fotos**: elige de tu biblioteca (prefiere las que no usó) o, con la búsqueda automática prendida, busca en Pinterest con tu Chrome, salteando los pines que ya publicó. Los tableros que le pases los revisa una vez por día y baja los pines nuevos.
 - **Escribe y arma los slides**: el gancho, los slides, el cierre, la descripción y los hashtags, siguiendo tu tono e instrucciones. Cada foto a pantalla completa con texto estilo TikTok (cajas blancas, palabras resaltadas con `*asteriscos*`), siempre dentro de la zona que TikTok no tapa.
 - **Publica con Claude in Chrome**: abre TikTok Studio en tu Chrome, sube las fotos, escribe la descripción, pone el sonido (rotándolos) y publica. También puede ir como video con un MP3 tuyo (con ffmpeg).
 - **Te cuenta qué hace**: en primera persona ("Estoy armando un video nuevo: escribiendo los textos"), con un registro de todo y avisos cuando necesita algo de vos (por ejemplo, que conectes Chrome).

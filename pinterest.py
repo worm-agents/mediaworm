@@ -155,7 +155,11 @@ def board_prompt(board_url: str, limit: int = BOARD_LIMIT) -> str:
     ])
 
 
-def search_prompt(topic: str, notes: str, count: int) -> str:
+# How many already used pins the search prompt lists (the most recent ones); older ones are dropped afterwards.
+AVOID_LISTED = 80
+
+
+def search_prompt(topic: str, notes: str, count: int, avoid: list[str] = ()) -> str:
     lines = [f"Buscá en Pinterest fotos para un carrusel de TikTok sobre: {topic}"]
     if notes:
         lines.append(f"Enfoque: {notes}")
@@ -164,9 +168,14 @@ def search_prompt(topic: str, notes: str, count: int) -> str:
         "concreta; si no aparece nada que sirva, probá otra (como mucho 3).",
         f"Elegí {count} fotos que encajen con el tema y entre sí: verticales (más altas que anchas), de buena calidad, "
         "sin texto encima ni marcas de agua. Nada de videos ni pines promocionados.",
-        "",
-        SAFETY,
     ]
+    if avoid:
+        lines += [
+            "Estos pines ya los usé en otros carruseles: no los elijas. Si los primeros resultados son esos, bajá en "
+            "la página o probá otra búsqueda (otro ángulo, otra palabra) hasta juntar fotos distintas:",
+            ", ".join(list(avoid)[-AVOID_LISTED:]),
+        ]
+    lines += ["", SAFETY]
     return "\n".join(lines)
 
 
@@ -186,7 +195,8 @@ def clean_pins(pins: list[dict]) -> list[dict]:
 class Finder(Protocol):
     def board_pins(self, board_url: str, config: dict) -> list[dict]: ...
 
-    def search(self, topic: str, notes: str, count: int, config: dict) -> list[dict]: ...
+    def search(self, topic: str, notes: str, count: int, config: dict, avoid: list[str] = ()) -> list[dict]:
+        """Up to `count` pins for the topic, none of the pin numbers in `avoid`."""
 
 
 class ClaudeInChrome:
@@ -205,8 +215,9 @@ class ClaudeInChrome:
     def board_pins(self, board_url: str, config: dict) -> list[dict]:
         return self._browse(board_prompt(board_url), config)
 
-    def search(self, topic: str, notes: str, count: int, config: dict) -> list[dict]:
-        return self._browse(search_prompt(topic, notes, count), config)[:count]
+    def search(self, topic: str, notes: str, count: int, config: dict, avoid: list[str] = ()) -> list[dict]:
+        pins = self._browse(search_prompt(topic, notes, count, avoid), config)
+        return [p for p in pins if pin_id(p["pin_url"]) not in set(avoid)][:count]
 
 
 CHROME = ClaudeInChrome()
@@ -221,6 +232,7 @@ class FakePinterest:
         self._searches = list(searches or [])
         self.board_reads: list[str] = []
         self.searched: list[str] = []
+        self.avoided: list[list[str]] = []
 
     def board_pins(self, board_url: str, config: dict) -> list[dict]:
         self.board_reads.append(board_url)
@@ -229,9 +241,10 @@ class FakePinterest:
             raise pins
         return clean_pins(pins)
 
-    def search(self, topic: str, notes: str, count: int, config: dict) -> list[dict]:
+    def search(self, topic: str, notes: str, count: int, config: dict, avoid: list[str] = ()) -> list[dict]:
         self.searched.append(topic)
+        self.avoided.append(list(avoid))
         scripted = self._searches.pop(0) if self._searches else []
         if isinstance(scripted, BaseException):
             raise scripted
-        return clean_pins(scripted)[:count]
+        return [p for p in clean_pins(scripted) if pin_id(p["pin_url"]) not in set(avoid)][:count]

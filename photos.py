@@ -2,8 +2,9 @@
 boards synced once a day, and, when auto search is on, a Pinterest search for each topic.
 
     sync_boards(config)               downloads the new pins of the boards that are due (idempotent)
-    photos_for(topic, notes, config)  the pictures for a post: searched if auto search is on, otherwise (or if
-                                      the search fails or falls short) picked from the library, unused first
+    photos_for(topic, notes, config)  the pictures for a post: searched if auto search is on (skipping pins
+                                      already posted), otherwise (or if the search fails or falls short) picked
+                                      from the library, unused first
     usage(posts)                      which posts used each picture
 
 data/fotos.json remembers where each picture came from and what it shows (so Claude can pick by description,
@@ -60,6 +61,13 @@ def usage(posts: list[dict]) -> dict[str, list[str]]:
             if name:
                 used.setdefault(name, []).append(post["id"])
     return used
+
+
+def used_pins(index: dict, used: set[str]) -> list[str]:
+    """Pin numbers of the pictures already in a post, oldest added first, so a search can skip them."""
+    entries = sorted((e for n, e in index["photos"].items() if n in used and e.get("pin")),
+                     key=lambda e: e.get("added") or "")
+    return list(dict.fromkeys(e["pin"] for e in entries))
 
 
 def _save_pin(pin: dict, source: str, index: dict, download: Download) -> tuple[str, bool]:
@@ -140,19 +148,20 @@ def photos_for(topic: str, notes: str, config: dict, finder: pinterest.Finder = 
     download = download or pinterest.save_from_url
     slides = config["carousel"]["slides"]
     found: list[str] = []
+    used = set(usage(store.list_posts()))
     if config["photos"]["auto_search"]:
+        index = load_index()
         try:
-            pins = finder.search(topic, notes, slides, config)
+            pins = finder.search(topic, notes, slides, config, avoid=used_pins(index, used))
         except pinterest.PinterestError as exc:
             worm.log(f"No pude buscar fotos en Pinterest ({str(exc)[:200]}): uso la biblioteca", kind="error")
             pins = []
-        index = load_index()
         for pin in pins:
             try:
                 name = _save_pin(pin, f"búsqueda: {topic}", index, download)[0]
             except (pinterest.PinterestError, ValueError):
                 continue
-            if name not in found:
+            if name not in found and name not in used:  # a picture already posted never comes back from a search
                 found.append(name)
         save_index(index)
         if len(found) >= slides:
@@ -163,7 +172,7 @@ def photos_for(topic: str, notes: str, config: dict, finder: pinterest.Finder = 
         if found:
             return {"images": found, "said": f"Busqué en Pinterest y bajé {len(found)} fotos"}
         raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
-    picked = writer.pick_photos(config, topic, notes, library, used=set(usage(store.list_posts())),
+    picked = writer.pick_photos(config, topic, notes, library, used=used,
                                 descriptions=descriptions(library))
     if not found:
         return {"images": picked, "said": f"Elegí {len(picked)} fotos de la biblioteca"}

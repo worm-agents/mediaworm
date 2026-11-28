@@ -39,5 +39,5 @@ Las palabras que usa MediaWorm, en la app y en el código. Si un concepto tiene 
 
 - **Biblioteca**: las fotos en `data/imagenes/`. El índice `data/fotos.json` guarda de dónde salió cada una (link, tablero o búsqueda), su pin y su descripción.
 - **Tablero**: un tablero de Pinterest que el gusano revisa una vez por día para bajar los pines nuevos a la biblioteca.
-- **Búsqueda automática** (`photos.auto_search`): para cada tema, el gusano busca fotos en Pinterest con tu Chrome y completa con la biblioteca. Apagada, elige solo de la biblioteca.
+- **Búsqueda automática** (`photos.auto_search`): para cada tema, el gusano busca fotos en Pinterest con tu Chrome (sin repetir pines que ya publicó) y completa con la biblioteca. Apagada, elige solo de la biblioteca.
 - **Foto usada**: la que ya está en algún post. Al elegir, el gusano prefiere las que no usó.
