@@ -1,14 +1,18 @@
 """Calls to the local Claude Code CLI (`claude -p`), which uses your Claude subscription.
 
 `ask` runs without tools and returns JSON that matches a schema. `browse` does the same but turns on
-Claude in Chrome, so Claude can drive your own Chrome (where you are logged in to TikTok).
+Claude in Chrome, so Claude can drive your own Chrome (where you are logged in to TikTok). If Chrome is closed,
+`browse` opens it first and gives the extension a moment to connect.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import time
+from pathlib import Path
 
 import store
 
@@ -56,6 +60,7 @@ def browse(prompt: str, schema: dict, model: str = "sonnet", timeout: int = 900,
 
     `files_dir` is the folder Claude may upload files from (file_upload only reads shared folders).
     """
+    open_chrome()
     allowed = ["mcp__claude-in-chrome"]
     extra: list[str] = []
     tools = ""
@@ -65,6 +70,44 @@ def browse(prompt: str, schema: dict, model: str = "sonnet", timeout: int = 900,
         allowed.append(f"Read({permission_path(files_dir)}/**)")
         extra = ["--add-dir", str(files_dir)]
     return _run(prompt, schema, model, timeout, None, ["--chrome", "--allowedTools", *allowed, *extra], tools)
+
+
+# How long a Chrome just opened gets before Claude starts using it (the extension has to connect).
+CHROME_WARMUP = 8
+
+
+def chrome_path() -> str | None:
+    found = shutil.which("chrome")
+    if found:
+        return found
+    for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        if os.environ.get(base):
+            candidate = Path(os.environ[base]) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
+def chrome_running() -> bool:
+    try:
+        done = subprocess.run(["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"],
+                              capture_output=True, text=True, timeout=20,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return True  # can't tell: leave it as it is
+    return "chrome.exe" in done.stdout.lower()
+
+
+def open_chrome() -> None:
+    """Opens Chrome (your normal profile, with the Claude extension) if it isn't open. If Chrome can't be
+    found, does nothing: the browser task then fails with Claude's own message."""
+    if chrome_running():
+        return
+    exe = chrome_path()
+    if not exe:
+        return
+    subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(CHROME_WARMUP)
 
 
 def permission_path(folder) -> str:

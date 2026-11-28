@@ -50,7 +50,7 @@ python -m venv .venv
 
 Abrí `http://127.0.0.1:8502`. La app solo escucha en tu computadora. `abrir_tablero.ps1` la levanta sin ventana si no está corriendo y la abre en el navegador; sirve para un acceso directo.
 
-Para que el gusano trabaje solo hace falta la tarea de Windows que corre las pasadas: instalala desde **Ajustes → Ritmo** (o con `.\install_task.ps1`). Corre mientras tu sesión de Windows está abierta; Chrome tiene que estar abierto.
+Para que el gusano trabaje solo hace falta la tarea de Windows que corre las pasadas: instalala desde **Ajustes → Ritmo** (o con `.\install_task.ps1`). Corre mientras tu sesión de Windows está abierta. Si Chrome está cerrado cuando le toca usarlo, lo abre solo.
 
 ## Cómo se usa
 

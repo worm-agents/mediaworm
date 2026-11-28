@@ -12,6 +12,7 @@ import create  # noqa: E402
 import deck  # noqa: E402
 import jobs  # noqa: E402
 import lifecycle  # noqa: E402
+import llm  # noqa: E402
 import photos  # noqa: E402
 import pinterest  # noqa: E402
 import publisher  # noqa: E402
@@ -819,6 +820,19 @@ def test_photos_come_from_the_search_when_it_is_on(downloads):
     got = photos.photos_for("Baños chicos", "", photo_config(auto_search=True), finder, downloads)
     assert got == {"images": ["pin-1.jpg", "pin-2.jpg", "pin-3.jpg"], "said": "Busqué en Pinterest y bajé 3 fotos"}
     assert finder.searched == ["Baños chicos"]
+
+
+def test_browsing_opens_chrome_when_it_is_closed(monkeypatch):
+    opened = []
+    monkeypatch.setattr(llm, "chrome_path", lambda: "chrome.exe")
+    monkeypatch.setattr(llm.subprocess, "Popen", lambda cmd, **kw: opened.append(cmd))
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(llm, "chrome_running", lambda: True)
+    llm.open_chrome()
+    assert opened == []
+    monkeypatch.setattr(llm, "chrome_running", lambda: False)
+    llm.open_chrome()
+    assert opened == [["chrome.exe"]]
 
 
 def test_failed_or_short_search_falls_back_to_the_library(downloads, monkeypatch):
