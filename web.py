@@ -41,6 +41,16 @@ EDITABLE = ("borrador", "listo", "error")
 app = FastAPI(title="MediaWorm", docs_url=None, redoc_url=None)
 
 
+@app.middleware("http")
+async def no_stale_pages(request: Request, call_next):
+    """The page, its scripts and the API are always asked again (with their ETag), so a browser never runs old
+    JavaScript after the code changes."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/media/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # ---------- shapes ----------
 
 class Pause(BaseModel):

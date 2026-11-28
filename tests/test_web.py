@@ -308,3 +308,8 @@ def test_the_app_restarts_or_stops_from_the_page(client, monkeypatch):
     assert started[0][-1].endswith("launcher.pyw") and exits == [True]
     assert client.post("/api/server/stop").json() == {"stopped": True}
     assert len(started) == 1 and exits == [True, True]
+
+
+def test_the_browser_always_checks_for_new_code(client):
+    for path in ("/", "/static/screens.js", "/api/settings"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
