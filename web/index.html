@@ -202,6 +202,8 @@
           <select id="s-visibility" data-path="publishing.visibility"><option value="everyone">Todos</option><option value="self">Solo yo (para probar)</option></select>
           <label class="check"><input id="s-comments" data-path="publishing.allow_comments" type="checkbox"> Permitir comentarios</label>
           <h2 class="spaced">Claude</h2>
+          <label for="s-profile">Cuenta de Claude <span class="muted">(la que paga lo que escribo y lo que hago en Chrome)</span></label>
+          <select id="s-profile" data-path="models.claude_profile"></select>
           <label for="s-writer">Modelo para escribir</label>
           <select id="s-writer" data-path="models.writer"><option>haiku</option><option>sonnet</option><option>opus</option></select>
           <label for="s-browser">Modelo para Chrome</label>

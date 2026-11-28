@@ -54,7 +54,7 @@ Para que el gusano trabaje solo hace falta la tarea de Windows que corre las pas
 
 ## Cómo se usa
 
-1. **Ajustes**: tu usuario de TikTok, el nicho, el contexto de la cuenta, el tono y, si querés, un cierre que promocione tu marca. También los sonidos de TikTok y cómo rotan, la visibilidad, los modelos de Claude y cada cuánto pasa el gusano. Instalá la tarea de Windows.
+1. **Ajustes**: tu usuario de TikTok, el nicho, el contexto de la cuenta, el tono y, si querés, un cierre que promocione tu marca. También los sonidos de TikTok y cómo rotan, la visibilidad, la cuenta y los modelos de Claude y cada cuánto pasa el gusano. Instalá la tarea de Windows.
 2. **Fotos**: subí fotos, pegá links de Pinterest o agregá tableros. Si querés que busque fotos solo en Pinterest para cada tema, prendé la **búsqueda automática**.
 3. **Gusano**: la pantalla principal.
    - Arriba, qué está haciendo y qué sigue, y el botón para **pausarlo o reanudarlo**.
@@ -83,6 +83,7 @@ Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en 
 | `music.seconds_per_slide` | Duración de cada slide en el video (modo MP3). |
 | `publishing.visibility`, `allow_comments` | `everyone` o `self` (solo vos, para probar), y si se permiten comentarios. |
 | `models.writer`, `models.browser` | Modelo de Claude para escribir y para usar Chrome. |
+| `models.claude_profile` | La carpeta del perfil de Claude Code cuya cuenta se usa (por ejemplo `~/.claude-personal`). Vacío: la que tenga Windows en `CLAUDE_CONFIG_DIR`. Ajustes lista los perfiles con sesión iniciada. |
 | `worm.paused` | Si el gusano está en pausa (arranca así). |
 | `worm.times`, `days` | Los horarios de publicación y los días (0 = lunes). |
 | `worm.rumbo` | Hacia dónde querés que vayan los temas ahora. |

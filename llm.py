@@ -3,6 +3,9 @@
 `ask` runs without tools and returns JSON that matches a schema. `browse` does the same but turns on
 Claude in Chrome, so Claude can drive your own Chrome (where you are logged in to TikTok). If Chrome is closed,
 `browse` opens it first and gives the extension a moment to connect.
+
+Which Claude account pays: the profile folder chosen in Ajustes (`models.claude_profile`), passed to the CLI as
+CLAUDE_CONFIG_DIR. Empty means whatever this process inherited from Windows.
 """
 
 from __future__ import annotations
@@ -36,9 +39,10 @@ def _run(prompt: str, schema: dict, model: str, timeout: int, system: str | None
         cmd += ["--system-prompt", system]
     # Runs from data/ so no project instructions (CLAUDE.md) leak into the prompt.
     store.DATA.mkdir(exist_ok=True)
+    env = profile_env(store.load_config()["models"]["claude_profile"])
     try:
         done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", cwd=store.DATA,
-                              timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              env=env, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired as exc:
         raise LLMError("Claude no respondió a tiempo") from exc
     try:
@@ -48,6 +52,51 @@ def _run(prompt: str, schema: dict, model: str, timeout: int, system: str | None
     if result.get("is_error") or not isinstance(result.get("structured_output"), dict):
         raise LLMError(f"Claude devolvió un error: {str(result.get('result') or result)[:400]}")
     return result["structured_output"]
+
+
+DEFAULT_PROFILE = Path.home() / ".claude"
+
+
+def _account_file(folder: Path) -> Path:
+    # The default profile keeps its account next to the folder (~/.claude.json); the others, inside it.
+    return Path.home() / ".claude.json" if folder == DEFAULT_PROFILE else folder / ".claude.json"
+
+
+def profile_email(folder: Path) -> str | None:
+    """The email logged in to a Claude Code profile folder, or None if it has no session."""
+    try:
+        data = json.loads(_account_file(folder).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    account = data.get("oauthAccount") if isinstance(data, dict) else None
+    return (account or {}).get("emailAddress") or None
+
+
+def profiles() -> list[dict]:
+    """The Claude Code profiles of this Windows user with a session: [{"path", "email"}], ~/.claude first."""
+    folders = [DEFAULT_PROFILE, *sorted(p for p in Path.home().glob(".claude-*") if p.is_dir())]
+    found = []
+    for folder in folders:
+        email = profile_email(folder)
+        if email:
+            found.append({"path": str(folder), "email": email})
+    return found
+
+
+def inherited_profile() -> Path:
+    """The profile the CLI uses when none is chosen: CLAUDE_CONFIG_DIR of this process, or ~/.claude."""
+    return Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else DEFAULT_PROFILE
+
+
+def profile_env(profile: str) -> dict:
+    """The environment for the CLI with `profile` ("" = leave the inherited one) as its Claude account."""
+    env = dict(os.environ)
+    if profile:
+        if Path(profile) == DEFAULT_PROFILE:
+            env.pop("CLAUDE_CONFIG_DIR", None)  # the default profile is the absence of the variable
+        else:
+            env["CLAUDE_CONFIG_DIR"] = profile
+    return env
 
 
 def ask(system: str, prompt: str, schema: dict, model: str = "sonnet", timeout: int = 240) -> dict:

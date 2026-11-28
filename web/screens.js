@@ -183,6 +183,9 @@ async function loadSettings() {
 
 function renderSettings(data) {
   $("s-mp3").replaceChildren(el("option", { value: "" }, "—"), ...data.options.mp3.map((n) => el("option", { value: n }, n)));
+  const inherited = data.options.inherited_email ? `la de Windows (ahora ${data.options.inherited_email})` : "la de Windows";
+  $("s-profile").replaceChildren(el("option", { value: "" }, inherited),
+    ...(data.options.profiles || []).map((p) => el("option", { value: p.path }, `${p.email} — ${p.path}`)));
   $("s-slides").min = data.options.min_slides; $("s-slides").max = data.options.max_slides;
   const metrics = $("s-metrics");
   const hours = String(data.worm.metrics_every_hours);

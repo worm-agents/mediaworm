@@ -515,6 +515,7 @@ class Publishing(BaseModel):
 class Models(BaseModel):
     writer: str | None = None
     browser: str | None = None
+    claude_profile: str | None = None
 
 
 class Rhythm(BaseModel):
@@ -538,7 +539,8 @@ def _settings_view(config: dict) -> dict:
     return {**{k: config[k] for k in SETTINGS},
             "worm": {k: config["worm"][k] for k in ("pass_every_minutes", "metrics_every_hours")},
             "options": {"mp3": [p.name for p in store.list_music()], "max_slides": deck.LIMITS["max_slides"],
-                        "min_slides": deck.LIMITS["min_slides"] + 1},
+                        "min_slides": deck.LIMITS["min_slides"] + 1,
+                        "profiles": llm.profiles(), "inherited_email": llm.profile_email(llm.inherited_profile())},
             "task_installed": _task_installed()}
 
 
@@ -559,6 +561,9 @@ def set_settings(body: Settings) -> dict:
     mp3 = config["music"]["mp3"]
     if mp3 and mp3 not in {p.name for p in store.list_music()}:
         raise HTTPException(422, f"No existe el MP3 «{mp3}»")
+    profile = (config["models"].get("claude_profile") or "").strip()
+    if profile and profile not in {p["path"] for p in llm.profiles()}:
+        raise HTTPException(422, f"No hay una cuenta de Claude con sesión iniciada en «{profile}»")
     settings.normalize(config)
     store.save_config(config)
     view = _settings_view(config)

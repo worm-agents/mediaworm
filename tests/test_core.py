@@ -996,3 +996,23 @@ def test_boards_sync_through_the_pass(running_worm, monkeypatch):
     finder = pinterest.FakePinterest(boards={board: [pin(9)]})
     assert automation.tick(datetime.now(), tiktok.FakeStudio(), finder) == "tableros"
     assert "buscando" in states and (store.IMAGES / "pin-9.jpg").exists()
+
+
+def test_profiles_list_only_folders_with_a_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(llm, "DEFAULT_PROFILE", tmp_path / ".claude")
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "a@x.com"}}), encoding="utf-8")
+    (tmp_path / ".claude-trabajo").mkdir()
+    (tmp_path / ".claude-trabajo" / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "b@x.com"}}), encoding="utf-8")
+    (tmp_path / ".claude-vacio").mkdir()
+    assert llm.profiles() == [{"path": str(tmp_path / ".claude"), "email": "a@x.com"},
+                              {"path": str(tmp_path / ".claude-trabajo"), "email": "b@x.com"}]
+
+
+def test_profile_env_sets_or_clears_the_config_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "DEFAULT_PROFILE", tmp_path / ".claude")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "C:/heredado")
+    assert llm.profile_env("")["CLAUDE_CONFIG_DIR"] == "C:/heredado"
+    assert llm.profile_env(str(tmp_path / ".claude-otra"))["CLAUDE_CONFIG_DIR"] == str(tmp_path / ".claude-otra")
+    assert "CLAUDE_CONFIG_DIR" not in llm.profile_env(str(tmp_path / ".claude"))

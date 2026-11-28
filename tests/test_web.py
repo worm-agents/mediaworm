@@ -6,6 +6,7 @@ import create
 import deck
 import jobs
 import lifecycle
+import llm
 import photos
 import pinterest
 import store
@@ -249,7 +250,7 @@ def test_settings_change_only_what_is_sent_normalized(client):
     assert data["carousel"]["closing"] == {"enabled": True, "brand": "Mía", "link": ""}
     assert data["music"]["sounds"] == [{"name": "Tema", "artist": "", "active": True}]
     assert data["publishing"] == {"visibility": "self", "allow_comments": False}
-    assert data["models"] == {"writer": "opus", "browser": "sonnet"}
+    assert data["models"] == {"writer": "opus", "browser": "sonnet", "claude_profile": ""}
     config = store.load_config()
     assert config["worm"]["metrics_every_hours"] == 6 and config["worm"]["times"]  # the knobs weren't touched
     assert client.put("/api/settings", json={"music": {"mp3": "no-existe.mp3"}}).status_code == 422
@@ -287,3 +288,13 @@ def test_a_post_to_review_goes_back_to_the_queue(client, monkeypatch):
     assert client.post(f"/api/posts/{post['id']}/requeue").json()["status"] == "listo"
     assert client.post(f"/api/posts/{post['id']}/mark-error").json()["status"] == "error"
     assert client.post("/api/posts/no-existe/mark-error").status_code == 404
+
+
+def test_the_claude_account_must_be_a_profile_with_a_session(client, monkeypatch):
+    monkeypatch.setattr(llm, "profiles", lambda: [{"path": "C:/u/.claude-personal", "email": "yo@x.com"}])
+    monkeypatch.setattr(llm, "profile_email", lambda folder: "yo@x.com")
+    assert client.get("/api/settings").json()["options"]["profiles"] == [{"path": "C:/u/.claude-personal", "email": "yo@x.com"}]
+    assert client.put("/api/settings", json={"models": {"claude_profile": "C:/u/.claude-otra"}}).status_code == 422
+    data = client.put("/api/settings", json={"models": {"claude_profile": " C:/u/.claude-personal "}}).json()
+    assert data["models"]["claude_profile"] == "C:/u/.claude-personal"
+    assert client.put("/api/settings", json={"models": {"claude_profile": ""}}).json()["models"]["claude_profile"] == ""

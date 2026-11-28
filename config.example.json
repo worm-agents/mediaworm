@@ -30,7 +30,8 @@
   },
   "models": {
     "writer": "sonnet",
-    "browser": "sonnet"
+    "browser": "sonnet",
+    "claude_profile": ""
   },
   "worm": {
     "paused": true,

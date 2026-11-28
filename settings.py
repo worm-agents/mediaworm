@@ -10,6 +10,7 @@ What it fixes:
 - the old `automation` section becomes `worm` (`enabled: false` → `paused: true`); times are "HH:MM", sorted and
   unique, days are 0–6, `buffer` and `pass_every_minutes` are at least 1;
 - the models are one of haiku, sonnet or opus; texts are stripped and the fixed hashtags are "#word";
+- `models.claude_profile` is a stripped folder path ("" = the Claude account Windows gives the process);
 - `photos.boards` is a list of distinct, non-empty links.
 """
 
@@ -85,6 +86,7 @@ def normalize(config: dict) -> dict:
         if config[section].get(key) not in allowed:
             config[section][key] = default
 
+    config["models"]["claude_profile"] = str(config["models"].get("claude_profile") or "").strip()
     config["account"]["context"] = str(config["account"].get("context") or "").strip()
     _normalize_worm(config)
     photos = config["photos"]
