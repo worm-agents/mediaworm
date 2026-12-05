@@ -104,6 +104,8 @@ def blocking(error: str) -> tuple[str, str] | None:
         return "No encuentro Claude Code: instalalo e iniciá sesión.", "claude"
     if any(k in text for k in ("usage limit", "rate limit", "límite de uso", "limit reached", "hit your limit")):
         return "Llegué al límite de uso de Claude: sigo solo cuando se renueve.", "claude"
+    if "captcha" in text:
+        return "TikTok o Pinterest me pidió un captcha en Chrome: resolvelo a mano y sigo solo.", "chrome"
     if any(k in text for k in ("inicio de sesión", "iniciar sesión", "iniciá sesión", "log in", "login", "sesión vencida",
                                "sesión cerrada", "no hay sesión")):
         return "Volvé a iniciar sesión en TikTok en Chrome.", "chrome"

@@ -155,11 +155,43 @@ def build_video(slides: list[Path], music: Path | None, target: Path, seconds_pe
     done = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode != 0:
         raise RenderError(f"ffmpeg falló: {done.stderr.strip()[:400]}")
-    return target
+    return fit_upload(target, total)
+
+
+# Claude in Chrome uploads a file of at most ~10.4 MB in one go: every video leaves under this, with room to spare.
+MAX_VIDEO_BYTES = 9_500_000
+AUDIO_KBPS = 128
+
+
+def fit_upload(video: Path, seconds: float, max_bytes: int = MAX_VIDEO_BYTES) -> Path:
+    """Re-encodes `video` in place at the bitrate that makes it fit in `max_bytes`, if it's bigger. Busy plantillas
+    (grain, glows) come out of a high-quality encode at 30–40 MB, too big to upload."""
+    if not video.exists() or video.stat().st_size <= max_bytes or seconds <= 0:
+        return video
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RenderError("Para armar el video hace falta ffmpeg (winget install Gyan.FFmpeg)")
+    total_kbps = max_bytes * 0.9 * 8 / 1000 / seconds  # 10 % for the container and the encoder overshooting
+    video_kbps = max(300, int(total_kbps - AUDIO_KBPS))
+    smaller = video.with_name(video.stem + ".chico.mp4")
+    # Few threads: with many, ffmpeg asks for a lot of memory at once and fails on a busy computer.
+    cmd = [ffmpeg, "-y", "-loglevel", "error", "-threads", "1", "-i", str(video), "-threads", "1", "-c:v", "libx264",
+           "-preset", "medium",
+           "-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.3)}k", "-bufsize", f"{video_kbps * 2}k",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-movflags", "+faststart", str(smaller)]
+    done = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if done.returncode != 0:
+        smaller.unlink(missing_ok=True)
+        raise RenderError(f"ffmpeg falló al achicar el video: {done.stderr.strip()[:400]}")
+    smaller.replace(video)
+    if video.stat().st_size > max_bytes * 1.08:  # the upload limit itself has ~10 % over MAX_VIDEO_BYTES
+        raise RenderError(f"El video pesa {video.stat().st_size / 1e6:.1f} MB aun achicado: es demasiado para subirlo")
+    return video
 
 
 def render_post(post_id: str) -> dict:
-    """Renders a saved post with the current settings and marks it ready to publish."""
+    """Renders a saved post (a carousel here; a video in render_video) with the current settings and marks it
+    ready to publish."""
     import lifecycle
     import store
 

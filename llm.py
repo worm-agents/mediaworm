@@ -99,9 +99,22 @@ def profile_env(profile: str) -> dict:
     return env
 
 
-def ask(system: str, prompt: str, schema: dict, model: str = "sonnet", timeout: int = 240) -> dict:
-    """Plain text task, no tools."""
-    return _run(prompt, schema, model, timeout, system, [])
+def ask(system: str, prompt: str, schema: dict, model: str = "sonnet", timeout: int = 240, files_dir=None) -> dict:
+    """Plain text task, no tools. With `files_dir`, Claude may read the files in that folder (and only those), for
+    example the frames of a video, to look at them."""
+    if not files_dir:
+        return _run(prompt, schema, model, timeout, system, [])
+    extra = ["--allowedTools", f"Read({permission_path(files_dir)}/**)", "--add-dir", str(files_dir)]
+    return _run(prompt, schema, model, timeout, system, extra, "Read")
+
+
+# The account may see other Chromes too (another computer, a cloud browser): always this computer's one, which is
+# where you're signed in to TikTok and Pinterest.
+LOCAL_BROWSER = """Antes de cualquier otra cosa, llamá a list_connected_browsers. Si hay más de un navegador conectado,
+elegí con select_browser el de esta computadora (onThisComputer o isLocal en true, sistema Windows), aunque otro
+figure como en uso. Si no hay ninguno de esta computadora, pará y contalo en el mensaje: no uses otro.
+
+"""
 
 
 def browse(prompt: str, schema: dict, model: str = "sonnet", timeout: int = 900, files_dir=None) -> dict:
@@ -118,7 +131,8 @@ def browse(prompt: str, schema: dict, model: str = "sonnet", timeout: int = 900,
         tools = "Read"
         allowed.append(f"Read({permission_path(files_dir)}/**)")
         extra = ["--add-dir", str(files_dir)]
-    return _run(prompt, schema, model, timeout, None, ["--chrome", "--allowedTools", *allowed, *extra], tools)
+    return _run(LOCAL_BROWSER + prompt, schema, model, timeout, None, ["--chrome", "--allowedTools", *allowed, *extra],
+                tools)
 
 
 # How long a Chrome just opened gets before Claude starts using it (the extension has to connect).
