@@ -12,6 +12,8 @@ Es parte de [Worm Agents](https://worm-agents.com), una familia de agentes de IA
 - **Elige el tema**: según tu nicho, el contexto de la cuenta, el **rumbo** que le marques y sin repetir lo que ya publicó.
 - **Consigue las fotos**: elige de tu biblioteca (prefiere las que no usó) o, con la búsqueda automática prendida, busca en Pinterest con tu Chrome, salteando los pines que ya publicó. Los tableros que le pases los revisa una vez por día y baja los pines nuevos.
 - **Escribe y arma los slides**: el gancho, los slides, el cierre, la descripción y los hashtags, siguiendo tu tono e instrucciones. Cada foto a pantalla completa con texto estilo TikTok (cajas blancas, palabras resaltadas con `*asteriscos*`), siempre dentro de la zona que TikTok no tapa.
+- **Arma videos cortos**: cuadrados, de unos 11 segundos, al estilo de las cuentas de frases: un gancho que se tipea palabra por palabra y frases cortas sobre fotos en blanco y negro, con cada corte en el beat del audio. Los posts salen por turnos entre los **formatos** en rotación.
+- **Aprende formatos nuevos de lo que pega**: cada pocos días mira TikTok con tu Chrome (tus búsquedas y @cuentas, o las que elige por el nicho), lee las vistas reales de los videos con yt-dlp y, de los que pegan y se pueden hacer sin filmar a nadie, baja el video, mira sus cuadros y diseña un **formato** propio inspirado en él (una plantilla HTML que dibuja Claude), con la música del original si conviene. Lo prueba, lo revisa y lo mete en la rotación; después de unos usos lo retira. Ver `docs/adr/0002-formatos-aprendidos-de-tendencias.md`.
 - **Publica con Claude in Chrome**: abre TikTok Studio en tu Chrome, sube las fotos, escribe la descripción, pone el sonido (rotándolos) y publica. También puede ir como video con un MP3 tuyo (con ffmpeg).
 - **Te cuenta qué hace**: en primera persona ("Estoy armando un video nuevo: escribiendo los textos"), con un registro de todo y avisos cuando necesita algo de vos (por ejemplo, que conectes Chrome).
 
@@ -30,7 +32,7 @@ Todo corre en tu computadora. No hay servidor ni cuenta de MediaWorm.
 - Windows 10/11 y Python 3.12 o superior.
 - [Claude Code](https://claude.com/claude-code) instalado y con sesión iniciada con tu cuenta de Claude (`claude` en el PATH). Por ahora no funciona con otros modelos.
 - Google Chrome con la extensión Claude in Chrome conectada a Claude Code (en Claude Code, `/chrome`), y tu cuenta de TikTok abierta en ese Chrome.
-- Opcional: [ffmpeg](https://www.gyan.dev/ffmpeg/builds/) (`winget install Gyan.FFmpeg`), solo para el modo MP3.
+- Opcional: [ffmpeg](https://www.gyan.dev/ffmpeg/builds/) (`winget install Gyan.FFmpeg`), para los videos, el modo MP3 y aprender formatos de videos de TikTok.
 
 ## Instalación
 
@@ -78,6 +80,8 @@ Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en 
 | `carousel.text_position` | Dónde va el texto por defecto: `top`, `center` o `bottom`. |
 | `carousel.fixed_hashtags` | Hashtags que van en todas las publicaciones. |
 | `carousel.closing` | Si el último slide promociona algo: `brand` y el `link` que se muestra. |
+| `brand.logo`, `colors`, `fonts` | La marca que usan todos los formatos: el logo (archivo en `data/marca/`), los colores (`background`, `surface`, `text`, `muted`, `accent`, `accent_light`) y las tipografías de Google Fonts (`display`, `text`, `mono`). |
+| `brand.wordmark_accent`, `guide` | La parte del nombre que va en el acento («prime») y cómo se usa la marca, en palabras, para Claude. |
 | `music.mode` | `tiktok` (sonido de TikTok por nombre) o `mp3` (video con `mp3` de `data/musica/`). |
 | `music.sounds`, `rotation` | Los sonidos de TikTok y cómo rotan: `order` (el que hace más que no se usa), `random` o `fixed`. |
 | `music.seconds_per_slide` | Duración de cada slide en el video (modo MP3). |
@@ -90,6 +94,13 @@ Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en 
 | `worm.buffer` | El colchón: cuántos posts listos mantiene en la cola. |
 | `worm.pass_every_minutes` | Cada cuánto corre la pasada (la tarea de Windows). |
 | `worm.metrics_every_hours` | Cada cuánto lee las métricas solo (`0` = solo a mano). |
+| `trends.enabled`, `every_days` | Si busca tendencias en TikTok para aprender formatos, y cada cuántos días. |
+| `trends.watch` | Qué mira: búsquedas, #hashtags o @cuentas (por ejemplo apps parecidas). Vacío: elige por el nicho. |
+| `trends.period`, `min_views` | De qué fecha y con cuántas vistas tiene que ser un video para estudiarlo. |
+| `trends.max_uses`, `copy_sound` | Cuántos posts arma con un formato aprendido antes de retirarlo, y si usa la música del original. |
+| `models.designer` | El modelo que diseña los formatos nuevos (por defecto opus). |
+| `video.sound` | El sonido de los videos: `data/sonidos/<nombre>.json` y su audio. Para sumar uno: subilo en Ajustes → Música o `python sonido.py <audio> <nombre>`, que mide dónde pega la música. Cada post puede cambiarlo en Ver / editar. No viene con el repo: es audio de terceros y vive en `data/`. |
+| `video.phrases` | Cuántas frases sobre foto lleva cada video (1–4). |
 | `photos.auto_search`, `boards` | Si busca fotos en Pinterest para cada tema, y los tableros que revisa. |
 
 ## Archivos
@@ -100,15 +111,22 @@ Se guarda en `config.json` (en `.gitignore`); los valores por defecto están en 
 | `web/` | La página: `index.html`, `app.js` (pantalla Gusano), `screens.js` (Resultados, Fotos y Ajustes) y `app.css`. |
 | `automation.py` | La pasada del gusano: publicar en horario, mantener el colchón, revisar tableros y leer métricas (lo corre la tarea de `install_task.ps1`). |
 | `worm.py` | El estado del gusano, sus problemas, lo que dice en primera persona y el registro de actividad. |
-| `create.py` | Crea un carrusel: elige tema y fotos (si no se los das), Claude escribe los textos, se guarda y se arman los slides. También rehacer y editar textos. |
-| `writer.py` | Los prompts para que Claude elija tema y fotos y escriba el carrusel, y cómo su respuesta se vuelve un carrusel. |
+| `create.py` | Crea un post: elige el formato que toca, el tema y las fotos (si no se los das), Claude escribe los textos, se guarda y se renderiza. También rehacer y editar textos. |
+| `marca.py` | La marca: lo que reciben las plantillas (logo, colores, tipografías, wordmark) y cómo se le describe a Claude. |
+| `formatos.py` | Los formatos: los dos de fábrica y los aprendidos (`data/formatos/<id>/`), cuál sale después y cuándo se retira uno. |
+| `tendencias.py` | La búsqueda de tendencias: Claude in Chrome busca en TikTok, yt-dlp lee las vistas y baja el video, Claude diseña el formato, se prueba y se revisa. |
+| `render_formato.py` | Dibuja un post de un formato aprendido: su plantilla con el contenido, cuadro por cuadro (video) o slide por slide (carrusel). |
+| `writer.py` | Los prompts para que Claude elija tema y fotos y escriba el carrusel o el video, y cómo su respuesta se vuelve un deck. |
 | `photos.py` | De dónde salen las fotos: biblioteca, búsqueda en Pinterest y tableros, y cuáles se usaron. |
 | `pinterest.py` | Baja fotos de Pinterest y lee tableros y búsquedas con Claude in Chrome (o con un Pinterest falso para los tests). |
 | `deck.py` | Reglas del carrusel: tipos de slide, límites de caracteres, hashtags. |
-| `render.py` | Arma los PNG con Playwright y el video con ffmpeg (`python render.py <id>`). |
+| `render.py` | Arma los PNG de un carrusel con Playwright (y el video con MP3, con ffmpeg) (`python render.py <id>`). |
+| `video.py` | Reglas de los videos: tipos de escena, límites de palabras y la línea de tiempo sobre los golpes del sonido. |
+| `sonido.py` | Mide un audio para los videos: el drop, dónde tipear y los golpes con su fuerza (`python sonido.py <audio> <nombre>`). |
+| `render_video.py` | Arma un video: Playwright saca cada cuadro de una página con todas las escenas y ffmpeg los une con el sonido (`python render_video.py <id>`). |
 | `publisher.py` | Publica, ensaya y lee métricas en TikTok. |
 | `tiktok.py` | TikTok Studio: subir una publicación y leer métricas. Con Claude in Chrome (los prompts viven acá) o con un TikTok falso para los tests. |
-| `jobs.py` | Los trabajos en segundo plano (crear videos, leer métricas, publicar, ensayar): los lanza, guarda su estado en `data/` y se da cuenta si un proceso se cortó (`python jobs.py publish <id>`, `python jobs.py rehearse <id>`, `python jobs.py create [cantidad]`, `python jobs.py metrics`). |
+| `jobs.py` | Los trabajos en segundo plano (crear videos, leer métricas, publicar, ensayar): los lanza, guarda su estado en `data/` y se da cuenta si un proceso se cortó (`python jobs.py publish <id>`, `python jobs.py rehearse <id>`, `python jobs.py create [cantidad]`, `python jobs.py metrics`, `python jobs.py hunt`, `python jobs.py rebrand <formato>`). |
 | `lifecycle.py` | Los estados de una publicación (borrador, lista, publicando, publicada, error), los reintentos y la cola. |
 | `settings.py` | Ordena la configuración al leerla: migra configuraciones viejas, limita valores y corrige los que no existen. |
 | `store.py` | Guarda todo en `config.json` y `data/`. |
