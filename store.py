@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 IMAGES = DATA / "imagenes"
 MUSIC = DATA / "musica"
+SOUNDS = DATA / "sonidos"
 POSTS = DATA / "posts"
 CONFIG = ROOT / "config.json"
 CONFIG_EXAMPLE = ROOT / "config.example.json"
@@ -127,6 +128,34 @@ def list_music() -> list[Path]:
     return list_files(MUSIC, MUSIC_EXTENSIONS)
 
 
+def load_sound(name: str) -> dict:
+    """A sound for videos: data/sonidos/<name>.json (its duration, drop, typing spots and hits, see sonido.py)
+    plus the audio it names, as {"duration", "drop", "typing", "hits", "path"}. Raises ValueError if it isn't there."""
+    if not re.fullmatch(r"[a-z0-9-]+", name or ""):
+        raise ValueError("Nombre de sonido inválido")
+    meta = SOUNDS / f"{name}.json"
+    try:
+        sound = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"No encuentro el sonido «{name}» en data/sonidos") from exc
+    sound["path"] = SOUNDS / sound["file"]
+    if not sound["path"].exists():
+        raise ValueError(f"Falta el audio del sonido «{name}»: {sound['path'].name}")
+    return sound
+
+
+def list_sounds() -> list[dict]:
+    """The sounds for videos in data/sonidos: [{"name", "duration"}], by name."""
+    found = []
+    for meta in sorted(SOUNDS.glob("*.json")) if SOUNDS.exists() else []:
+        try:
+            sound = load_sound(meta.stem)
+        except ValueError:
+            continue
+        found.append({"name": meta.stem, "duration": sound.get("duration")})
+    return found
+
+
 def delete_file(folder: Path, name: str) -> None:
     target = (folder / name).resolve()
     if target.parent != folder.resolve():
@@ -142,11 +171,22 @@ def post_dir(post_id: str) -> Path:
     return POSTS / post_id
 
 
-def new_post(topic: str, deck: dict) -> dict:
+FORMATS = ("carrusel", "video")
+
+
+def post_format(post: dict) -> str:
+    """carrusel or video. Posts from before videos existed have no format: they are carousels."""
+    return post.get("format") or "carrusel"
+
+
+def new_post(topic: str, deck: dict, fmt: str = "carrusel") -> dict:
+    if fmt not in FORMATS:
+        raise ValueError(f"Formato desconocido: {fmt}")
     slug = slugify(topic, 40) or "post"
     post = {
         "id": f"{datetime.now():%Y%m%d-%H%M}-{slug}-{secrets.token_hex(2)}",
         "topic": topic,
+        "format": fmt,
         "created": now(),
         "status": "borrador",
         "deck": deck,

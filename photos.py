@@ -57,7 +57,9 @@ def usage(posts: list[dict]) -> dict[str, list[str]]:
     """Picture name → ids of the posts that use it."""
     used: dict[str, list[str]] = {}
     for post in posts:
-        for name in dict.fromkeys(s.get("image") for s in (post.get("deck") or {}).get("slides", [])):
+        deck = post.get("deck") or {}
+        names = [s.get("image") for s in deck.get("slides", []) + deck.get("scenes", [])] + list(deck.get("images") or [])
+        for name in dict.fromkeys(names):
             if name:
                 used.setdefault(name, []).append(post["id"])
     return used
@@ -142,11 +144,12 @@ def sync_boards(config: dict, finder: pinterest.Finder = pinterest.CHROME, now: 
 # ---------- the pictures for one post ----------
 
 def photos_for(topic: str, notes: str, config: dict, finder: pinterest.Finder = pinterest.CHROME,
-               download: Download | None = None) -> dict:
-    """The pictures for a post about `topic`, in slide order: {"images", "said"}, where `said` tells where they
-    came from, in the worm's first person. Raises ValueError if there are none at all."""
+               download: Download | None = None, count: int | None = None) -> dict:
+    """`count` pictures (a carousel's slides if not given) for a post about `topic`, in order: {"images", "said"},
+    where `said` tells where they came from, in the worm's first person. `notes` steers the search and the pick
+    (a video asks for black-and-white, dramatic pictures there). Raises ValueError if there are none at all."""
     download = download or pinterest.save_from_url
-    slides = config["carousel"]["slides"]
+    slides = count or config["carousel"]["slides"]
     found: list[str] = []
     used = set(usage(store.list_posts()))
     if config["photos"]["auto_search"]:
@@ -173,7 +176,7 @@ def photos_for(topic: str, notes: str, config: dict, finder: pinterest.Finder = 
             return {"images": found, "said": f"Busqué en Pinterest y bajé {len(found)} fotos"}
         raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
     picked = writer.pick_photos(config, topic, notes, library, used=used,
-                                descriptions=descriptions(library))
+                                descriptions=descriptions(library), count=slides)
     if not found:
         return {"images": picked, "said": f"Elegí {len(picked)} fotos de la biblioteca"}
     extra = picked[: slides - len(found)]

@@ -69,7 +69,8 @@ def publish_prompt(post: dict, config: dict, dry_run: bool = False) -> str:
     music = config["music"]
     pub = config["publishing"]
     handle = config["account"].get("tiktok_handle", "").lstrip("@")
-    video_mode = music["mode"] == "mp3" and post.get("video")
+    # A video post carries its own sound; a carousel goes up as a video only when the music is your own MP3.
+    video_mode = bool(post.get("video")) and (store.post_format(post) == "video" or music["mode"] == "mp3")
     files = [str((store.ROOT / post["video"]).resolve())] if video_mode else \
         [str((store.ROOT / p).resolve()) for p in post["slides"]]
     caption = caption_text(post["deck"])

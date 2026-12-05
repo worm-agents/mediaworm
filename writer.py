@@ -1,11 +1,16 @@
-"""Claude writes the text of a carousel: hook, slides, closing, caption and hashtags.
+"""Claude writes the text of a post: a carousel (hook, slides, closing) or a video (typed hook and short lines over
+pictures), plus the caption and hashtags.
 
 Only prompts, schemas and turning Claude's answer into a deck; saving and rendering the post is create.py's job.
 """
 
 from __future__ import annotations
 
+import json
+
 import llm
+import settings
+import video
 from deck import LIMITS, normalize_hashtags
 
 SYSTEM = """Escribís carruseles de fotos para TikTok (Photo Mode). Cada slide es una foto con texto encima.
@@ -92,6 +97,97 @@ def write_deck(topic: str, config: dict, images: list[str], notes: str = "") -> 
     fixed = normalize_hashtags(config["carousel"]["fixed_hashtags"])
     hashtags = (fixed + [t for t in normalize_hashtags(out["hashtags"]) if t not in fixed])[: LIMITS["hashtags"]]
     return {"slides": deck_slides, "caption": out["caption"].strip(), "hashtags": hashtags}
+
+
+# ---------- a video: typed hook, lines over pictures, closing ----------
+
+VIDEO_SYSTEM = """Escribís videos cortos para TikTok, de unos 11 segundos, con cortes al ritmo de la música.
+Primero un gancho que aparece palabra por palabra sobre fondo blanco; después frases cortas, cada una sobre una foto
+en blanco y negro; al final la marca.
+Lo que funciona:
+- El gancho es una orden o una sentencia que frena el scroll ("Destruí tu zona de confort para crecer rápido.").
+- Cada frase es una sentencia suelta, imperativa o rotunda, que se lee de un vistazo. No explica: golpea.
+- Las frases tienen que ver con la foto que les toca y avanzan una idea, no repiten el gancho.
+- Sin emojis ni hashtags en el video, sin signos de exclamación.
+- La descripción invita a comentar (una pregunta corta funciona bien).
+Estilos de frase: «limpio» (texto blanco arriba, sobre la foto), «resaltado» (texto marcado con resaltador, al centro),
+«foco» (texto oscuro dentro de un círculo de luz). Variá: no uses el mismo en todas.
+Respetá los límites de palabras: si una frase no entra, reescribila más corta."""
+
+VIDEO_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "hook": {"type": "string", "maxLength": video.LIMITS["tipeado_chars"]},
+        "phrases": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "maxLength": video.LIMITS["frase_chars"]},
+                    "estilo": {"type": "string", "enum": list(video.STYLES)},
+                },
+                "required": ["text", "estilo"],
+            },
+        },
+        "caption": {"type": "string", "maxLength": 600},
+        "hashtags": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["hook", "phrases", "caption", "hashtags"],
+}
+
+
+def video_prompt(topic: str, config: dict, images: list[str], notes: str = "",
+                 descriptions: dict[str, str] | None = None) -> str:
+    account = config["account"]
+    fixed = config["carousel"]["fixed_hashtags"]
+    descriptions = descriptions or {}
+    lines = [
+        f"Tema del video: {topic}",
+        f"Idioma: {'español' if account.get('language', 'es') == 'es' else 'inglés'}.",
+    ]
+    if account.get("niche"):
+        lines.append(f"Nicho de la cuenta: {account['niche']}")
+    if account.get("tone"):
+        lines.append(f"Tono: {account['tone']}")
+    if account.get("instructions"):
+        lines.append(f"Instrucciones de la cuenta: {account['instructions']}")
+    if notes:
+        lines.append(f"Enfoque: {notes}")
+    lines.append(f"Escribí {len(images)} frases, una por foto y en este orden:")
+    lines += [f"{i + 1}. {name}" + (f": {descriptions[name]}" if descriptions.get(name) else "")
+              for i, name in enumerate(images)]
+    if fixed:
+        lines.append(f"Estos hashtags se agregan solos, no los repitas: {' '.join(fixed)}")
+    lines.append(f"Hashtags: como mucho {max(0, LIMITS['hashtags'] - len(fixed))}.")
+    lines.append(f"Límites: gancho ≤ {video.LIMITS['tipeado_words']} palabras, "
+                 f"cada frase ≤ {video.LIMITS['frase_words']} palabras.")
+    return "\n".join(lines)
+
+
+def _fit_words(text: str, limit: int) -> str:
+    """Claude sometimes goes a word over: the extra words are cut rather than failing the whole video."""
+    parts = text.split()
+    return " ".join(parts[:limit]) if len(parts) > limit else text.strip()
+
+
+def write_video(topic: str, config: dict, images: list[str], notes: str = "",
+                descriptions: dict[str, str] | None = None) -> dict:
+    """A video deck: the typed hook, one line over each of `images` (in order) and the closing, if it's on."""
+    if not images:
+        raise ValueError("Elegí al menos una imagen")
+    images = images[: settings.MAX_PHRASES]
+    prompt = video_prompt(topic, config, images, notes, descriptions)
+    out = llm.ask(VIDEO_SYSTEM, prompt, VIDEO_SCHEMA, model=config["models"]["writer"])
+    scenes = [{"type": "tipeado", "text": _fit_words(out["hook"], video.LIMITS["tipeado_words"])}]
+    for image, phrase in zip(images, out["phrases"]):
+        estilo = phrase.get("estilo") if phrase.get("estilo") in video.STYLES else "limpio"
+        scenes.append({"type": "frase_imagen", "text": _fit_words(phrase["text"], video.LIMITS["frase_words"]),
+                       "image": image, "estilo": estilo})
+    if config["carousel"]["closing"]["enabled"] and config["carousel"]["closing"]["brand"]:
+        scenes.append({"type": "cierre"})
+    fixed = normalize_hashtags(config["carousel"]["fixed_hashtags"])
+    hashtags = (fixed + [t for t in normalize_hashtags(out["hashtags"]) if t not in fixed])[: LIMITS["hashtags"]]
+    return {"scenes": scenes, "caption": out["caption"].strip(), "hashtags": hashtags}
 
 
 # ---------- a whole video on its own: first the topic, then the pictures for it ----------
