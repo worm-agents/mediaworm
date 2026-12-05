@@ -209,6 +209,7 @@ def test_old_config_gets_the_worm_knobs_with_defaults(tmp_store):
     config = saved_config({"account": {"niche": "deco"}, "music": {"sounds": []}})
     assert config["worm"] == {"paused": True, "times": ["12:00", "19:00"], "days": list(range(7)), "rumbo": "",
                               "buffer": 3, "pass_every_minutes": 5, "metrics_every_hours": 12.0}
+    assert config["video"] == {"sound": "coldnofu", "phrases": 3}
     assert config["photos"] == {"auto_search": False, "boards": []}
     assert config["account"]["context"] == "" and "automation" not in config
 
@@ -269,7 +270,7 @@ def test_create_auto_picks_a_new_topic_and_only_library_pictures(fake_claude_and
     assert [s["image"] for s in post["deck"]["slides"]][:2] == ["c.jpg", "a.jpg"]
     assert "Séneca y el tiempo" in asked[1]  # the past topics go into the topic prompt
     assert "Marco Aurelio" in asked[2] and "el ángulo" in asked[2]  # the pictures are picked for the topic
-    assert "Creado solo por Claude. Enfoque: el ángulo" in str(store.load_post(post["id"]).get("log"))
+    assert "Creado solo por Claude con «Carrusel clásico». Enfoque: el ángulo" in str(store.load_post(post["id"]).get("log"))
 
 
 def test_create_auto_without_pictures_asks_for_some(tmp_store, monkeypatch):
@@ -732,7 +733,7 @@ def test_create_job_reports_its_stages_to_the_worm(fake_claude_and_render, monke
                           ("creando", "texto")]
     assert ("creando", "slides") in stages and worm.current()["state"] == "pausado"
     said = [e["message"] for e in reversed(worm.recent())]
-    assert said == ["Elegí el tema «Marco Aurelio»", "Elegí 2 fotos de la biblioteca", "Escribí los textos de «Marco Aurelio»",
+    assert said == ["Elegí el tema «Marco Aurelio» con el formato «Carrusel clásico»", "Elegí 2 fotos de la biblioteca", "Escribí los textos de «Marco Aurelio»",
                     "Armé «Marco Aurelio» y quedó en la cola"]
     assert worm.recent(1)[0]["post_id"] == post["id"] and jobs.status("create")["stage"] == "slides"
 

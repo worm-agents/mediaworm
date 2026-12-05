@@ -8,10 +8,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import automation  # noqa: E402
+import formatos  # noqa: E402
+import marca  # noqa: E402
 import photos  # noqa: E402
 import pinterest  # noqa: E402
 import render  # noqa: E402
 import store  # noqa: E402
+import tendencias  # noqa: E402
 import worm  # noqa: E402
 import writer  # noqa: E402
 
@@ -28,6 +31,16 @@ def tmp_store(tmp_path, monkeypatch):
     monkeypatch.setattr(worm, "ACTIVITY", tmp_path / "data" / "actividad.jsonl")
     monkeypatch.setattr(photos, "INDEX", tmp_path / "data" / "fotos.json")
     monkeypatch.setattr(automation, "LOCK", tmp_path / "data" / "pasada.lock")
+    monkeypatch.setattr(formatos, "FOLDER", tmp_path / "data" / "formatos")
+    monkeypatch.setattr(tendencias, "STATE", tmp_path / "data" / "tendencias.json")
+    monkeypatch.setattr(tendencias, "REFERENCES", tmp_path / "data" / "referencias")
+    monkeypatch.setattr(store, "SOUNDS", tmp_path / "data" / "sonidos")
+    monkeypatch.setattr(marca, "FOLDER", tmp_path / "data" / "marca")
+    # Hunting trends is off unless a test turns it on (with a fake scout and fetcher).
+    (tmp_path / "config.json").write_text('{"trends": {"enabled": false}}', encoding="utf-8")
+    monkeypatch.setattr(tendencias.ClaudeInChromeScout, "find", lambda *a, **k: pytest.fail("the real TikTok was called"))
+    monkeypatch.setattr(tendencias.YtDlp, "info", lambda *a, **k: pytest.fail("the real yt-dlp was called"))
+    monkeypatch.setattr(tendencias.YtDlp, "prepare", lambda *a, **k: pytest.fail("the real yt-dlp was called"))
     # Never the real Claude, Chrome or Pinterest: a test that needs them fakes them.
     monkeypatch.setattr(writer.llm, "_run", lambda *a, **k: pytest.fail("the real Claude was called"))
     monkeypatch.setattr(pinterest, "save_from_url", lambda *a, **k: pytest.fail("the real Pinterest was called"))
@@ -48,7 +61,7 @@ def fake_claude_and_render(tmp_store, monkeypatch):
         asked.append(prompt)
         return answers[id(schema)]
 
-    def render_deck(d, images_dir, out_dir, closing=None):
+    def render_deck(d, images_dir, out_dir, closing=None, colors=None):
         out_dir.mkdir(parents=True, exist_ok=True)
         files = [out_dir / f"{i + 1:02d}.png" for i in range(len(d["slides"]))]
         for f in files:
@@ -58,6 +71,7 @@ def fake_claude_and_render(tmp_store, monkeypatch):
     monkeypatch.setattr(writer.llm, "ask", ask)
     monkeypatch.setattr(render, "render_deck", render_deck)
     monkeypatch.setattr(store, "ROOT", tmp_store)  # slide paths are saved relative to the app folder
+    formatos.set_active("frases", False)  # only carousels, unless a test turns the phrases video on
     store.IMAGES.mkdir(parents=True, exist_ok=True)
     for name in ("a.jpg", "b.jpg", "c.jpg"):
         (store.IMAGES / name).write_bytes(b"x")

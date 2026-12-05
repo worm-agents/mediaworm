@@ -12,6 +12,8 @@ whose process is gone, that never started, or that hasn't reported for too long 
     python jobs.py publish|rehearse <post id>
     python jobs.py create [cantidad]
     python jobs.py metrics
+    python jobs.py hunt          look for trends on TikTok and learn a formato (tendencias.py)
+    python jobs.py rebrand <id>  redo a learned formato with the Marca and re-render its posts in the queue
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ FILES = {
     "metrics": "metricas_estado.json",
     "publish": "publicando.json",
     "rehearse": "ensayando.json",
+    "hunt": "investigando.json",
+    "rebrand": "rediseñando.json",
 }
 LOG = "publicador.log"
 # A job that was launched but never reported its process within this time didn't start.
@@ -48,9 +52,11 @@ HEARTBEAT_EVERY = timedelta(minutes=1)
 MAX_SILENCE = timedelta(minutes=20)
 STALE_MESSAGE = "El proceso se cortó antes de terminar."
 # What the worm is doing while each kind runs, and what that work needs (see worm.NEEDS).
-WORM_STATE = {"create": "creando", "metrics": "midiendo", "publish": "publicando", "rehearse": "publicando"}
+WORM_STATE = {"create": "creando", "metrics": "midiendo", "publish": "publicando", "rehearse": "publicando",
+              "hunt": "investigando", "rebrand": "diseñando"}
 FAILED = {"create": "No pude armar un video", "metrics": "No pude leer las métricas", "publish": "No pude publicar",
-          "rehearse": "No pude ensayar la subida"}
+          "rehearse": "No pude ensayar la subida", "hunt": "No pude mirar las tendencias de TikTok",
+          "rebrand": "No pude aplicar la marca al formato"}
 
 
 class JobBusy(RuntimeError):
@@ -169,11 +175,18 @@ def _initial(kind: str, args: list[str]) -> dict:
         return {"total": _count(args), "done": 0, "failed": 0, "topics": []}
     if kind in ("publish", "rehearse"):
         return {"post_id": args[0]}
+    if kind == "rebrand":
+        return {"formato": args[0]}
     return {}
 
 
 def _work(kind: str, args: list[str], studio: tiktok.Studio, finder: pinterest.Finder,
-          progress: Callable[..., None]):
+          progress: Callable[..., None], scout=None):
+    if kind == "hunt":
+        import tendencias
+        return tendencias.hunt(store.load_config(), scout or tendencias.SCOUT)
+    if kind == "rebrand":
+        return _rebrand(args[0])
     if kind == "create":
         return _create(args, finder, progress)
     if kind == "metrics":
@@ -185,6 +198,31 @@ def _work(kind: str, args: list[str], studio: tiktok.Studio, finder: pinterest.F
     raise ValueError(f"Trabajo desconocido: {kind}")
 
 
+QUEUED = ("borrador", "listo", "error")
+
+
+def _rebrand(formato_id: str) -> dict:
+    """The formato redone with the Marca, then its posts that haven't gone out yet rendered again with it."""
+    import formatos
+    import render
+    import tendencias
+    formato = tendencias.rebrand(formato_id, store.load_config())
+    redone, failed = 0, []
+    for post in store.list_posts():
+        if formatos.of_post(post) == formato_id and post["status"] in QUEUED:
+            try:
+                render.render_post(post["id"])
+                redone += 1
+            except Exception as exc:  # noqa: BLE001 - one post failing doesn't undo the formato
+                failed.append(f"{post['topic']}: {str(exc)[:120]}")
+    said = f"Le apliqué tu marca al formato «{formato['name']}»"
+    if redone:
+        said += f" y rehíce {redone} post{'s' if redone > 1 else ''} de la cola"
+    if failed:
+        said += f" (no pude rehacer: {'; '.join(failed)})"
+    return {"formato": formato, "message": said, "redone": redone}
+
+
 def _summary(kind: str, result: dict) -> dict:
     """What the finished job leaves in its state file."""
     if kind == "create":
@@ -193,6 +231,8 @@ def _summary(kind: str, result: dict) -> dict:
         return {"read": result["read"], "matched": result["matched"], "message": result.get("message", "")}
     if kind == "publish":
         return {"status": result["status"], "message": result.get("last_error") or ""}
+    if kind == "hunt":
+        return {"message": result["said"], "formato": result["formato"] and result["formato"]["id"]}
     return {"message": result.get("message", "")} if result else {}
 
 
@@ -217,6 +257,12 @@ def _worm_finished(kind: str, result) -> None:
             worm.clear_problem("chrome")
         else:
             _worm_failed(kind, result.get("last_error") or "falló", f"No pude publicar «{result['topic']}»", result["id"])
+    elif kind == "hunt":
+        worm.log(result["said"], kind="formato" if result["formato"] else "info")
+        worm.clear_problem("chrome")
+    elif kind == "rebrand":
+        worm.log(result["message"], kind="formato")
+        worm.clear_problem("claude")
     elif kind == "rehearse":
         worm.log(f"Ensayé la subida de «{result.get('topic', '')}»".replace(" «»", ""), kind="info")
         worm.clear_problem("chrome")
@@ -224,7 +270,8 @@ def _worm_finished(kind: str, result) -> None:
 
 # ---------- running ----------
 
-def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME, finder: pinterest.Finder = pinterest.CHROME):
+def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME, finder: pinterest.Finder = pinterest.CHROME,
+        scout=None):
     """Does the job in this process, keeping its state file up to date. Returns what the job returns (the post,
     the metrics summary…) and re-raises its error after recording it."""
     file = path(kind)
@@ -255,7 +302,7 @@ def run(kind: str, *args: str, studio: tiktok.Studio = tiktok.CHROME, finder: pi
             store.write_json(file, state)
 
     try:
-        result = _work(kind, list(args), studio, finder, progress)
+        result = _work(kind, list(args), studio, finder, progress, scout)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded for the app, then raised
         finish({**job, "state": "error", "finished": store.now(), "message": str(exc)[:400]})
         if kind != "create":  # create already told the worm about each failed video
@@ -312,13 +359,13 @@ def release_stuck_publishing(now: datetime | None = None) -> list[dict]:
 
 
 def main(argv: list[str]) -> None:
-    kinds = {"publish": 1, "rehearse": 1, "metrics": 0}
+    kinds = {"publish": 1, "rehearse": 1, "metrics": 0, "hunt": 0, "rebrand": 1}
     if argv and argv[0] in kinds and len(argv) == kinds[argv[0]] + 1:
         result = run(argv[0], *argv[1:])
     elif argv and argv[0] == "create" and len(argv) in (1, 2):
         result = run("create", *argv[1:])
     else:
-        raise SystemExit("Uso: python jobs.py publish <id> | rehearse <id> | create [cantidad] | metrics")
+        raise SystemExit("Uso: python jobs.py publish <id> | rehearse <id> | create [cantidad] | metrics | hunt | rebrand <id>")
     print(json.dumps(_summary(argv[0], result), ensure_ascii=False))
 
 

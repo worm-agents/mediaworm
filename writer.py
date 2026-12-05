@@ -198,7 +198,7 @@ TOPIC_SCHEMA = {
     "type": "object",
     "properties": {
         "topic": {"type": "string", "maxLength": 90},
-        "notes": {"type": "string", "description": "el enfoque o ángulo del carrusel, en una o dos frases"},
+        "notes": {"type": "string", "description": "el enfoque o ángulo del post, en una o dos frases"},
     },
     "required": ["topic", "notes"],
 }
@@ -210,13 +210,18 @@ PHOTOS_SCHEMA = {
 }
 
 
-def topic_prompt(config: dict, past_topics: list[str]) -> str:
+def topic_prompt(config: dict, past_topics: list[str], formato: dict | None = None) -> str:
     account = config["account"]
     rumbo = config["worm"]["rumbo"]
     lines = [
-        "Elegí el tema del próximo carrusel de la cuenta.",
+        "Elegí el tema del próximo post de la cuenta (un carrusel o un video corto).",
         f"Nicho: {account.get('niche') or 'general'}",
     ]
+    if formato and not formato.get("builtin"):
+        reference = formato.get("reference") or {}
+        lines.append(f"El post va a tener el formato «{formato['name']}»: {formato['description']}")
+        lines.append(f"Viene de un video que pegó en TikTok ({reference.get('description') or 'sin descripción'}). "
+                     f"Lo que lo hace funcionar: {formato['idea']}\nElegí un tema nuestro que aproveche esa idea.")
     if account.get("context"):
         lines.append(f"De qué va la cuenta: {account['context']}")
     lines.append(f"Tono: {account.get('tone') or 'cercano'}")
@@ -232,9 +237,11 @@ def topic_prompt(config: dict, past_topics: list[str]) -> str:
     return "\n".join(lines)
 
 
-def pick_topic(config: dict, past_topics: list[str]) -> dict:
-    """Claude picks a fresh topic for the account, steered by the Rumbo. Returns {"topic", "notes"}."""
-    idea = llm.ask(STRATEGIST, topic_prompt(config, past_topics), TOPIC_SCHEMA, model=config["models"]["writer"])
+def pick_topic(config: dict, past_topics: list[str], formato: dict | None = None) -> dict:
+    """Claude picks a fresh topic for the account, steered by the Rumbo (and, for a learned formato, by what made
+    its original video work). Returns {"topic", "notes"}."""
+    idea = llm.ask(STRATEGIST, topic_prompt(config, past_topics, formato), TOPIC_SCHEMA,
+                   model=config["models"]["writer"])
     return {"topic": idea["topic"].strip(), "notes": idea["notes"].strip()}
 
 
@@ -258,12 +265,70 @@ def photos_prompt(topic: str, notes: str, images: list[str], slides: int, used: 
 
 
 def pick_photos(config: dict, topic: str, notes: str, images: list[str], used: set[str] = frozenset(),
-                descriptions: dict[str, str] | None = None) -> list[str]:
+                descriptions: dict[str, str] | None = None, count: int | None = None) -> list[str]:
     """Claude picks the pictures for `topic` from `images`, in slide order, preferring the ones not `used` yet.
     Pictures that aren't in `images` are dropped, and if none is left the first ones are used."""
     if not images:
         raise ValueError("No hay fotos en la biblioteca: agregá algunas en Imágenes")
-    slides = config["carousel"]["slides"]
+    slides = count or config["carousel"]["slides"]
     prompt = photos_prompt(topic, notes, images, slides, used, descriptions)
     out = llm.ask(STRATEGIST, prompt, PHOTOS_SCHEMA, model=config["models"]["writer"])
     return [name for name in out["images"] if name in images] or images[:slides]
+
+
+# ---------- a post of a learned formato: its content, shaped by the formato's schema ----------
+
+FORMATO_SYSTEM = """Escribís el contenido de un post de TikTok que tiene un formato fijo: un programa lo dibuja con
+lo que escribas, así que respetá la forma pedida y los límites de cada campo. Lo que funciona:
+- El gancho frena el scroll: concreto, con tensión o curiosidad. Nada de "Hoy te voy a contar".
+- Suena a una persona, no a una marca. Sin emojis salvo que el ejemplo los use.
+- Cada texto se lee de un vistazo; si no entra, reescribilo más corto.
+- La descripción invita a comentar (una pregunta corta funciona bien). Los hashtags mezclan el nicho con temas
+  amplios; nunca más de los pedidos."""
+
+
+def formato_schema(formato: dict) -> dict:
+    return {"type": "object",
+            "properties": {"content": formato["content_schema"], "caption": {"type": "string", "maxLength": 600},
+                           "hashtags": {"type": "array", "items": {"type": "string"}}},
+            "required": ["content", "caption", "hashtags"]}
+
+
+def formato_prompt(topic: str, config: dict, formato: dict, images: list[str], notes: str = "",
+                   descriptions: dict[str, str] | None = None) -> str:
+    account = config["account"]
+    fixed = config["carousel"]["fixed_hashtags"]
+    descriptions = descriptions or {}
+    lines = [f"Tema: {topic}",
+             f"Formato «{formato['name']}»: {formato['description']}",
+             f"Lo que hace funcionar al formato: {formato['idea']}",
+             f"Idioma: {'español' if account.get('language', 'es') == 'es' else 'inglés'}."]
+    if account.get("niche"):
+        lines.append(f"Nicho de la cuenta: {account['niche']}")
+    if account.get("tone"):
+        lines.append(f"Tono: {account['tone']}")
+    if account.get("instructions"):
+        lines.append(f"Instrucciones de la cuenta: {account['instructions']}")
+    if notes:
+        lines.append(f"Enfoque: {notes}")
+    if images:
+        lines.append("Las fotos, en el orden en que salen:")
+        lines += [f"{i + 1}. {name}" + (f": {descriptions[name]}" if descriptions.get(name) else "")
+                  for i, name in enumerate(images)]
+    lines.append("Un contenido de ejemplo (otro tema; copiá la forma, no el texto):")
+    lines.append(json.dumps(formato["example"], ensure_ascii=False))
+    if fixed:
+        lines.append(f"Estos hashtags se agregan solos, no los repitas: {' '.join(fixed)}")
+    lines.append(f"Hashtags: como mucho {max(0, LIMITS['hashtags'] - len(fixed))}.")
+    return "\n".join(lines)
+
+
+def write_formato(topic: str, config: dict, formato: dict, images: list[str], notes: str = "",
+                  descriptions: dict[str, str] | None = None) -> dict:
+    """The deck of a learned formato's post: {"content", "images", "caption", "hashtags"}."""
+    prompt = formato_prompt(topic, config, formato, images, notes, descriptions)
+    out = llm.ask(FORMATO_SYSTEM, prompt, formato_schema(formato), model=config["models"]["writer"])
+    fixed = normalize_hashtags(config["carousel"]["fixed_hashtags"])
+    hashtags = (fixed + [t for t in normalize_hashtags(out["hashtags"]) if t not in fixed])[: LIMITS["hashtags"]]
+    return {"content": out["content"], "images": list(images), "caption": out["caption"].strip(),
+            "hashtags": hashtags}

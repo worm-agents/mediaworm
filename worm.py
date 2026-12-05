@@ -9,7 +9,8 @@ The app only reads these; the worm's work (jobs.py, automation.py) writes them.
     recent(n)                                      the last n log entries, newest first
 
 States: durmiendo (waiting for the next thing to do), creando (with a stage: tema, fotos, texto, slides),
-buscando (syncing Pinterest boards), publicando, midiendo, pausado, con_problema. A problem doesn't interrupt the work: while the worm is busy the
+buscando (syncing Pinterest boards), investigando (hunting trends on TikTok, see tendencias.py), diseñando
+(redoing a formato with the Marca), publicando, midiendo, pausado, con_problema. A problem doesn't interrupt the work: while the worm is busy the
 state says what it does; when it rests with a problem pending, it rests as con_problema.
 """
 
@@ -22,7 +23,7 @@ import store
 
 STATE = store.DATA / "gusano.json"
 ACTIVITY = store.DATA / "actividad.jsonl"
-STATES = ("durmiendo", "creando", "buscando", "publicando", "midiendo", "pausado", "con_problema")
+STATES = ("durmiendo", "creando", "buscando", "investigando", "diseñando", "publicando", "midiendo", "pausado", "con_problema")
 STAGES = ("tema", "fotos", "texto", "slides")
 # The log is trimmed to its last KEEP_ENTRIES when it grows past MAX_BYTES.
 MAX_BYTES = 256 * 1024
@@ -127,7 +128,12 @@ def sentence(now: dict, next_step: dict | None = None) -> str:
     if state == "con_problema":
         return f"Tengo un problema: {now['problem']['message']}" if now.get("problem") else "Tengo un problema."
     if state == "creando":
-        return f"Estoy armando un video nuevo: {STAGE_WORDS.get(now.get('stage'), 'trabajando')}."
+        return f"Estoy armando un post nuevo: {STAGE_WORDS.get(now.get('stage'), 'trabajando')}."
+    if state == "investigando":
+        doing = f" Ahora: {now['detail']}." if now.get("detail") else ""
+        return f"Estoy mirando qué pega en TikTok para aprender un formato nuevo.{doing}"
+    if state == "diseñando":
+        return "Estoy rediseñando un formato con tu marca."
     if state == "buscando":
         return "Estoy revisando tus tableros de Pinterest por fotos nuevas."
     if state == "publicando":

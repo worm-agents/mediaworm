@@ -31,7 +31,8 @@
   "models": {
     "writer": "sonnet",
     "browser": "sonnet",
-    "claude_profile": ""
+    "claude_profile": "",
+    "designer": "opus"
   },
   "worm": {
     "paused": true,
@@ -53,8 +54,39 @@
     "pass_every_minutes": 5,
     "metrics_every_hours": 12
   },
+  "video": {
+    "sound": "coldnofu",
+    "phrases": 3
+  },
   "photos": {
     "auto_search": false,
     "boards": []
+  },
+  "trends": {
+    "enabled": true,
+    "every_days": 2,
+    "watch": [],
+    "period": "mes",
+    "min_views": 100000,
+    "max_uses": 3,
+    "copy_sound": true
+  },
+  "brand": {
+    "logo": "",
+    "colors": {
+      "background": "#0b0b0b",
+      "surface": "#1c1c1c",
+      "text": "#f2f2f2",
+      "muted": "#9a9a9a",
+      "accent": "#e8456b",
+      "accent_light": "#ff8fa8"
+    },
+    "fonts": {
+      "display": "Bebas Neue",
+      "text": "Inter",
+      "mono": "JetBrains Mono"
+    },
+    "wordmark_accent": "",
+    "guide": ""
   }
 }

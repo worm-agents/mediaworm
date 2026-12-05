@@ -4,7 +4,8 @@
 1. publish the oldest ready post, if a publishing time has come (with GRACE and retries);
 2. otherwise, if fewer posts are ready than the buffer (colchón), make one: topic, pictures, text, slides;
 3. otherwise, sync the Pinterest boards not synced today;
-4. otherwise, read the metrics if they are stale.
+4. otherwise, hunt for trends on TikTok and learn a formato, if one is due (tendencias.due);
+5. otherwise, read the metrics if they are stale.
 
 What it does goes to the worm's state and activity log (worm.py). A failure doesn't stop the worm: a failed
 creation waits CREATE_RETRY and the pass goes on with the next step. Passes never overlap (pass_lock).
@@ -15,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -25,7 +27,9 @@ import lifecycle
 import photos
 import pinterest
 import settings
+import formatos
 import store
+import tendencias
 import tiktok
 import worm
 
@@ -151,6 +155,22 @@ def next_sound(config: dict, posts: list[dict], rng: random.Random | None = None
     return min(options, key=lambda s: used.get(s["name"], ""))
 
 
+def sound_for(post: dict, config: dict, posts: list[dict]) -> dict | None:
+    """The TikTok sound a post goes out with: none for a video (its sound is inside); the one you chose for it; for
+    a carousel of a learned
+    formato, the sound of the original video if it has a name of its own; otherwise the next one of the rotation."""
+    if store.post_format(post) == "video":
+        return None
+    if post.get("tiktok_sound"):  # the one you chose in Ver / editar
+        return post["tiktok_sound"]
+    formato = formatos.get(formatos.of_post(post)) or {}
+    track = formato.get("track") or {}
+    name = (track.get("name") or "").strip()
+    if name and not re.match(r"(?i)(sonido original|original sound|son original|som original)", name):
+        return {"name": name, "artist": track.get("artist") or ""}
+    return next_sound(config, posts)
+
+
 # ---------- the pass ----------
 
 @contextmanager
@@ -181,15 +201,15 @@ def pass_lock():
 
 
 def tick(now: datetime | None = None, studio: tiktok.Studio = tiktok.CHROME,
-         finder: pinterest.Finder = pinterest.CHROME) -> str:
+         finder: pinterest.Finder = pinterest.CHROME, scout: tendencias.Scout = tendencias.SCOUT) -> str:
     """One pass of the worm (see the module docstring). Returns what it did, for the log."""
     with pass_lock() as mine:
         if not mine:
             return "hay otra pasada en curso"
-        return _pass(now or datetime.now(), studio, finder)
+        return _pass(now or datetime.now(), studio, finder, scout)
 
 
-def _pass(now: datetime, studio: tiktok.Studio, finder: pinterest.Finder) -> str:
+def _pass(now: datetime, studio: tiktok.Studio, finder: pinterest.Finder, scout: tendencias.Scout) -> str:
     config = store.load_config()
     if config["worm"]["paused"]:
         if worm.current()["state"] in ("durmiendo", "con_problema"):
@@ -212,8 +232,11 @@ def _pass(now: datetime, studio: tiktok.Studio, finder: pinterest.Finder) -> str
     if did is None:
         did = _sync_step(now, config, finder)
     if did is None:
+        did = _hunt_step(now, config, scout)
+    if did is None:
         did = _metrics_step(now, config, studio)
-    worm.rest()
+    if not any(jobs.running(kind) for kind in jobs.FILES):  # a job in its own process says what the worm does
+        worm.rest()
     return did or "nada para hacer"
 
 
@@ -238,7 +261,7 @@ def _publish_step(now: datetime, config: dict, posts: list[dict], studio: tiktok
     # Mark the slot first: if the run is cut halfway, the next one won't publish twice.
     state["done_slots"][key] = post["id"]
     save_state(state)
-    lifecycle.start_publishing(post["id"], sound=next_sound(config, posts),
+    lifecycle.start_publishing(post["id"], sound=sound_for(post, config, posts),
                                reason=f"Publicación automática del horario {key}")
     result = jobs.run("publish", post["id"], studio=studio)
     state = load_state()
@@ -282,6 +305,16 @@ def _sync_step(now: datetime, config: dict, finder: pinterest.Finder) -> str | N
     worm.set_state("buscando")
     photos.sync_boards(config, finder, now)
     return "tableros"
+
+
+def _hunt_step(now: datetime, config: dict, scout: tendencias.Scout) -> str | None:
+    if jobs.running("hunt") or not tendencias.due(config, now):
+        return None
+    try:
+        jobs.run("hunt", scout=scout)
+    except Exception:  # noqa: BLE001 - the job already told the worm; tendencias waits RETRY_EVERY
+        pass
+    return "tendencias"
 
 
 def _metrics_step(now: datetime, config: dict, studio: tiktok.Studio) -> str | None:

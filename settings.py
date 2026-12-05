@@ -11,10 +11,18 @@ What it fixes:
   unique, days are 0–6, `buffer` and `pass_every_minutes` are at least 1;
 - the models are one of haiku, sonnet or opus; texts are stripped and the fixed hashtags are "#word";
 - `models.claude_profile` is a stripped folder path ("" = the Claude account Windows gives the process);
-- `photos.boards` is a list of distinct, non-empty links.
+- `photos.boards` is a list of distinct, non-empty links;
+- `worm.video_mix` (the old Mezcla) is dropped: the formatos in rotation decide what the worm makes now;
+- `brand` (the Marca, see marca.py): colors are "#rrggbb" (an unreadable one falls back to the default), fonts
+  and the logo file name are stripped texts;
+- `trends` (hunting viral videos on TikTok to learn formatos from): `every_days` > 0, `watch` a list of distinct
+  searches or @accounts, `period` one of PERIODS, `min_views` and `max_uses` whole numbers;
+- `video.phrases` (lines over a picture per video) is 1–4 and `video.sound` a stripped name.
 """
 
 from __future__ import annotations
+
+import re
 
 from deck import LIMITS, normalize_hashtags
 
@@ -35,7 +43,14 @@ CHOICES = {
     ("publishing", "visibility"): (("everyone", "self"), "everyone"),
     ("models", "writer"): (("haiku", "sonnet", "opus"), "sonnet"),
     ("models", "browser"): (("haiku", "sonnet", "opus"), "sonnet"),
+    ("models", "designer"): (("haiku", "sonnet", "opus"), "opus"),
+    ("trends", "period"): (("semana", "mes", "3meses", "6meses", "todo"), "mes"),
 }
+# How far back a viral video may be, in days, for each `trends.period` (None: any age).
+PERIODS = {"semana": 7, "mes": 31, "3meses": 92, "6meses": 183, "todo": None}
+DEFAULT_TREND_DAYS = 2.0
+DEFAULT_MIN_VIEWS = 100_000
+DEFAULT_MAX_USES = 3
 
 
 def clamp_slides(value) -> int:
@@ -91,10 +106,55 @@ def normalize(config: dict) -> dict:
     config["models"]["claude_profile"] = str(config["models"].get("claude_profile") or "").strip()
     config["account"]["context"] = str(config["account"].get("context") or "").strip()
     _normalize_worm(config)
+    video = config["video"]
+    video["sound"] = str(video.get("sound") or "").strip() or "coldnofu"
+    video["phrases"] = min(MAX_PHRASES, _int_at_least(video.get("phrases"), 1, DEFAULT_PHRASES))
     photos = config["photos"]
     photos["auto_search"] = bool(photos.get("auto_search"))
     photos["boards"] = list(dict.fromkeys(b.strip() for b in photos.get("boards") or [] if isinstance(b, str) and b.strip()))
+    _normalize_trends(config["trends"])
+    _normalize_brand(config["brand"])
     return config
+
+
+DEFAULT_COLORS = {"background": "#0b0b0b", "surface": "#1c1c1c", "text": "#f2f2f2", "muted": "#9a9a9a",
+                  "accent": "#e8456b", "accent_light": "#ff8fa8"}
+DEFAULT_FONTS = {"display": "Bebas Neue", "text": "Inter", "mono": "JetBrains Mono"}
+
+
+def _hex(value, default: str) -> str:
+    text = str(value or "").strip().lower()
+    if re.fullmatch(r"#?[0-9a-f]{3}", text):
+        text = "#" + "".join(ch * 2 for ch in text.lstrip("#"))
+    if re.fullmatch(r"#?[0-9a-f]{6}", text):
+        return "#" + text.lstrip("#")
+    return default
+
+
+def _normalize_brand(brand: dict) -> None:
+    colors = brand.get("colors") if isinstance(brand.get("colors"), dict) else {}
+    brand["colors"] = {k: _hex(colors.get(k), d) for k, d in DEFAULT_COLORS.items()}
+    fonts = brand.get("fonts") if isinstance(brand.get("fonts"), dict) else {}
+    brand["fonts"] = {k: str(fonts.get(k) or "").strip() or d for k, d in DEFAULT_FONTS.items()}
+    for key in ("logo", "wordmark_accent", "guide"):
+        brand[key] = str(brand.get(key) or "").strip()
+    brand["logo"] = brand["logo"].replace("\\", "/").split("/")[-1]
+
+
+def _normalize_trends(trends: dict) -> None:
+    trends["enabled"] = bool(trends.get("enabled"))
+    trends["copy_sound"] = bool(trends.get("copy_sound"))
+    try:
+        days = float(trends.get("every_days") or DEFAULT_TREND_DAYS)
+    except (TypeError, ValueError):
+        days = DEFAULT_TREND_DAYS
+    trends["every_days"] = days if days > 0 else DEFAULT_TREND_DAYS
+    watch = trends.get("watch") or []
+    if isinstance(watch, str):
+        watch = watch.splitlines()
+    trends["watch"] = list(dict.fromkeys(w.strip() for w in watch if isinstance(w, str) and w.strip()))
+    trends["min_views"] = _int_at_least(trends.get("min_views"), 0, DEFAULT_MIN_VIEWS)
+    trends["max_uses"] = _int_at_least(trends.get("max_uses"), 1, DEFAULT_MAX_USES)
 
 
 def _int_at_least(value, minimum: int, default: int) -> int:
@@ -130,6 +190,7 @@ def _normalize_worm(config: dict) -> None:
     worm["days"] = sorted({d for d in days if isinstance(d, int) and 0 <= d <= 6}) if isinstance(days, list) else list(range(7))
     worm["rumbo"] = str(worm.get("rumbo") or "").strip()
     worm["buffer"] = _int_at_least(worm.get("buffer"), 1, DEFAULT_BUFFER)
+    worm.pop("video_mix", None)
     worm["pass_every_minutes"] = _int_at_least(worm.get("pass_every_minutes"), 1, DEFAULT_PASS_EVERY_MINUTES)
     try:
         hours = float(worm.get("metrics_every_hours") or 0)

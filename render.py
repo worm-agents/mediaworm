@@ -199,8 +199,15 @@ def render_post(post_id: str) -> dict:
     post = store.load_post(post_id)
     if post is None:
         raise RenderError(f"No existe la publicación {post_id}")
+    if post.get("formato") and post["formato"] not in ("carrusel", "frases"):
+        import render_formato
+        return render_formato.render_post(post_id)
+    if store.post_format(post) == "video":
+        import render_video
+        return render_video.render_post(post_id)
     folder = store.post_dir(post_id)
-    files, warnings = render_deck(post["deck"], store.IMAGES, folder / "slides", config["carousel"]["closing"])
+    files, warnings = render_deck(post["deck"], store.IMAGES, folder / "slides", config["carousel"]["closing"],
+                                  colors=config["brand"]["colors"])
     video = None
     music = config["music"]
     if music["mode"] == "mp3":
