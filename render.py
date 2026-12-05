@@ -63,7 +63,8 @@ def data_uri(path: Path) -> str:
     return f"data:{MIME[path.suffix.lower()]};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
-def slide_html(slide: dict, background: str, closing: dict | None = None, accent: str = "#e8456b") -> str:
+def slide_html(slide: dict, background: str, closing: dict | None = None, accent: str = "#e8456b",
+               accent_light: str = "#ff8fa8") -> str:
     """HTML for one slide. `background` is a data URI; `closing` adds the brand pill to the last slide."""
     kind = slide["type"]
     label = lambda text: f'<span class="label">{_rich(text)}</span>'  # noqa: E731
@@ -78,7 +79,7 @@ def slide_html(slide: dict, background: str, closing: dict | None = None, accent
     position = slide.get("position", "bottom")
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="{FONTS}">
-<style>:root {{ --accent: {accent}; --accent-light: #ff8fa8; }}{STYLE}</style></head>
+<style>:root {{ --accent: {accent}; --accent-light: {accent_light}; }}{STYLE}</style></head>
 <body class="{kind}"><div class="bg" style="background-image: url('{background}')"></div>
 <main class="safe"><section class="fit {position}">{content}</section></main></body></html>"""
 
@@ -100,7 +101,8 @@ class RenderError(RuntimeError):
     pass
 
 
-def render_deck(deck: dict, images_dir: Path, out_dir: Path, closing: dict | None = None) -> tuple[list[Path], list[str]]:
+def render_deck(deck: dict, images_dir: Path, out_dir: Path, closing: dict | None = None,
+                colors: dict | None = None) -> tuple[list[Path], list[str]]:
     """Renders every slide to out_dir/01.png… Returns (files, warnings). Raises RenderError if a slide can't fit."""
     from playwright.sync_api import sync_playwright
 
@@ -119,7 +121,8 @@ def render_deck(deck: dict, images_dir: Path, out_dir: Path, closing: dict | Non
             page = browser.new_page(viewport=SIZE, device_scale_factor=1)
             for index, slide in enumerate(deck["slides"]):
                 background = data_uri(images_dir / slide["image"])
-                page.set_content(slide_html(slide, background, closing), wait_until="load")
+                accents = (colors["accent"], colors["accent_light"]) if colors else ("#e8456b", "#ff8fa8")
+                page.set_content(slide_html(slide, background, closing, *accents), wait_until="load")
                 page.evaluate("() => document.fonts.ready")
                 if not page.evaluate("() => [...document.fonts].some(f => f.status === 'loaded')"):
                     warnings.add("No cargaron las fuentes (¿sin internet?): se usó una fuente de reemplazo")
