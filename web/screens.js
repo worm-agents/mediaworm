@@ -10,6 +10,73 @@ function flash(id, text, ms = 2500) {
   node._timer = setTimeout(() => { node.hidden = true; }, ms);
 }
 
+// ---------- Formatos ----------
+
+let huntTimer = null;
+const KIND = { carrusel: "Carrusel", video: "Video" };
+
+async function loadFormatos() {
+  const data = await api("GET", "/api/formatos");
+  const job = data.trends.job;
+  const running = job.state === "running";
+  $("hunt-now").disabled = running;
+  $("hunt-now").textContent = running ? "Mirando TikTok…" : "Buscar tendencias ahora";
+  const last = data.trends.last_hunt ? `La última búsqueda fue ${when(data.trends.last_hunt)}` : "Todavía no busqué tendencias";
+  $("hunt-status").className = job.state === "error" && !running ? "problem" : "muted";
+  $("hunt-status").textContent = running
+    ? "Estoy mirando TikTok con tu Chrome y diseñando un formato (tarda 10 a 20 minutos)…"
+    : job.state === "error" ? `La última búsqueda falló: ${job.message || ""}`
+    : `${last}${job.message ? `: ${job.message}` : "."} ${data.trends.enabled ? "" : "Está apagado en Ajustes → Tendencias."}`;
+  clearTimeout(huntTimer);
+  if (running) huntTimer = setTimeout(() => { if (tab === "formatos") loadFormatos(); }, POLL_MS * 2);
+  $("formatos").replaceChildren(...data.formatos.map((f) => formatoCard(f, f.id === data.next)));
+}
+
+function formatoCard(f, next) {
+  const ref = f.reference || {};
+  const origin = f.builtin ? el("span", { class: "muted" }, "De fábrica")
+    : el("span", { class: "muted" }, "De ",
+      el("a", { href: ref.url, target: "_blank", rel: "noopener" }, `un video de @${ref.author || "?"}`),
+      ref.views ? ` (${fmt(ref.views)} vistas)` : "", f.created ? ` · aprendido ${when(f.created)}` : "");
+  const toggle = el("label", { class: "check" },
+    el("input", { type: "checkbox", checked: f.active, onchange: (e) => setFormato(f, e.target.checked) }), "En rotación");
+  return el("article", { class: `formato${f.active ? "" : " off"}` },
+    f.previews.length ? el("div", { class: "previews" }, f.previews.slice(0, 4).map((src) => el("img", { src, alt: "" }))) : null,
+    el("div", { class: "formato-info" },
+      el("strong", {}, f.name), next && f.active ? el("span", { class: "format" }, "Sale el próximo") : null,
+      el("div", { class: "muted" }, `${KIND[f.kind] || f.kind}${f.size ? ` ${f.size}` : ""} · usado ${f.uses} ${f.uses === 1 ? "vez" : "veces"}${f.sound ? " · con su música" : ""}`),
+      el("p", {}, f.description || ""),
+      f.idea ? el("p", { class: "muted" }, `Por qué pega: ${f.idea}`) : null,
+      origin,
+      f.retired && !f.active ? el("p", { class: "muted" }, `Retirado: ${f.retired}`) : null,
+      el("div", { class: "post-actions" }, toggle,
+        f.builtin ? null : el("button", { class: "link", onclick: () => rebrandFormato(f) }, "Aplicar la marca"),
+        f.builtin ? null : el("button", { class: "link danger-link", onclick: () => deleteFormato(f) }, "Borrar"))));
+}
+
+async function rebrandFormato(f) {
+  if (!confirm(`¿Rediseño «${f.name}» con tu marca (logo, colores, tipografías)? Tarda unos minutos y después rehago sus posts en cola.`)) return;
+  try { await api("POST", `/api/formatos/${f.id}/rebrand`); flash("hunt-status", "Rediseñando con tu marca…", 5000); }
+  catch (err) { alert(err.message); }
+}
+
+async function setFormato(f, active) {
+  try { await api("PUT", `/api/formatos/${f.id}`, { active }); } catch (err) { alert(err.message); }
+  loadFormatos();
+}
+
+async function deleteFormato(f) {
+  if (!confirm(`¿Borro el formato «${f.name}»? Si solo querés que no salga más, apagalo.`)) return;
+  try { await api("DELETE", `/api/formatos/${f.id}`); } catch (err) { alert(err.message); }
+  loadFormatos();
+}
+
+$("hunt-now").addEventListener("click", async () => {
+  if (!confirm("¿Miro ahora qué pega en TikTok? Uso tu Chrome y tarda 10 a 20 minutos.")) return;
+  try { await api("POST", "/api/formatos/hunt"); } catch (err) { alert(err.message); }
+  loadFormatos();
+});
+
 // ---------- Resultados ----------
 
 let metricsTimer = null;
@@ -182,6 +249,10 @@ async function loadSettings() {
 }
 
 function renderSettings(data) {
+  $("s-video-sound").replaceChildren(...data.sounds.map((s) => el("option", { value: s.name },
+    `${s.name}${s.duration ? ` (${Math.round(s.duration)} s)` : ""}`)));
+  $("brand-logo").hidden = !data.logo;
+  if (data.logo) $("brand-logo").src = `${data.logo}?v=${Date.now()}`;
   $("s-mp3").replaceChildren(el("option", { value: "" }, "—"), ...data.options.mp3.map((n) => el("option", { value: n }, n)));
   const inherited = data.options.inherited_email ? `la de Windows (ahora ${data.options.inherited_email})` : "la de Windows";
   $("s-profile").replaceChildren(el("option", { value: "" }, inherited),
@@ -193,7 +264,7 @@ function renderSettings(data) {
   document.querySelectorAll("#settings-form [data-path]").forEach((field) => {
     const value = getPath(data, field.dataset.path);
     if (field.type === "checkbox") field.checked = !!value;
-    else if (Array.isArray(value)) field.value = value.join(" ");
+    else if (Array.isArray(value)) field.value = value.join(field.dataset.lines ? "\n" : " ");
     else field.value = value ?? "";
   });
   $("sounds").replaceChildren(...data.music.sounds.map(soundRow));
@@ -224,6 +295,7 @@ function collectSettings() {
   document.querySelectorAll("#settings-form [data-path]").forEach((field) => {
     let value = field.type === "checkbox" ? field.checked : field.value;
     if (field.type === "number" || field.id === "s-metrics") value = Number(value);
+    if (field.dataset.lines) value = value.split("\n").map((v) => v.trim()).filter(Boolean);
     setPath(body, field.dataset.path, value);
   });
   body.music.sounds = [...$("sounds").querySelectorAll(".sound")].map((row) => ({
@@ -256,6 +328,30 @@ $("upload-mp3").addEventListener("change", async (e) => {
     $("s-mp3").value = name || keep.music.mp3;
     settingsDirty = true;
     flash("settings-message", `Subí ${name}: guardá para usarlo`, 4000);
+  } catch (err) { alert(err.message); }
+  e.target.value = "";
+});
+
+$("upload-sound").addEventListener("change", async (e) => {
+  try {
+    const [name] = await uploadFiles([...e.target.files], "/api/sounds/upload");
+    const keep = collectSettings();
+    await loadSettings();
+    $("s-video-sound").value = name || keep.video.sound;
+    settingsDirty = true;
+    flash("settings-message", `Subí ${name}: guardá para que sea el de todos los videos`, 4000);
+  } catch (err) { alert(err.message); }
+  e.target.value = "";
+});
+
+$("upload-logo").addEventListener("change", async (e) => {
+  try {
+    const file = e.target.files[0];
+    const res = await fetch(`/api/brand/logo?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.status);
+    $("brand-logo").hidden = false; $("brand-logo").src = `${data.logo}?v=${Date.now()}`;
+    flash("settings-message", "Cambié el logo", 3000);
   } catch (err) { alert(err.message); }
   e.target.value = "";
 });
@@ -301,6 +397,7 @@ $("server-stop").addEventListener("click", async () => {
 
 window.addEventListener("beforeunload", (e) => { if (settingsDirty) e.preventDefault(); });
 
+onShow.formatos = loadFormatos;
 onShow.resultados = loadResults;
 onShow.fotos = loadPhotos;
 onShow.ajustes = () => { if (!settingsDirty) loadSettings(); };

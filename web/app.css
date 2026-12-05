@@ -171,3 +171,22 @@ button.danger-link { color: var(--bad); }
 .sound button { background: none; color: var(--muted); padding: 0 .3rem; }
 [hidden] { display: none !important; }
 @media (max-width: 600px) { .tabs { gap: .9rem; overflow-x: auto; padding: .75rem 1rem; } .tabs .brand { margin-right: 0; white-space: nowrap; } }
+
+/* video posts */
+.format { display: inline-block; margin-left: .4rem; font-size: .7rem; padding: 0 .35rem; border-radius: 4px;
+  border: 1px solid var(--muted); color: var(--muted); vertical-align: middle; }
+.video { width: 100%; max-width: 420px; aspect-ratio: 1; border-radius: 8px; margin: .75rem 0; background: #000; display: block; }
+
+/* Formatos */
+.formatos { display: grid; gap: 14px; }
+.formato { display: grid; grid-template-columns: auto 1fr; gap: 14px; padding: 12px; border: 1px solid var(--line, #ddd); border-radius: 10px; }
+.formato.off { opacity: 0.55; }
+.formato .previews { display: flex; gap: 4px; }
+.formato .previews img { height: 120px; border-radius: 6px; background: #111; }
+.formato-info p { margin: 4px 0; }
+textarea.code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+
+.colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.colors .color { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
+.colors input[type=color] { width: 40px; height: 32px; padding: 0; border: 1px solid #ccc; border-radius: 4px; }
+.brand-logo { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; }

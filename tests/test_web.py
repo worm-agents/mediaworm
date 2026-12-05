@@ -42,7 +42,7 @@ def test_the_worm_says_what_it_does_and_shows_its_knobs(client):
     assert data["state"]["state"] == "durmiendo" and data["knobs"]["paused"] is True
     assert data["sentence"].startswith("Estoy durmiendo") and data["next"] is None
     worm.set_state("creando", stage="texto")
-    assert client.get("/api/worm").json()["sentence"] == "Estoy armando un video nuevo: escribiendo los textos."
+    assert client.get("/api/worm").json()["sentence"] == "Estoy armando un post nuevo: escribiendo los textos."
 
 
 def test_pause_and_resume(client):
@@ -250,7 +250,7 @@ def test_settings_change_only_what_is_sent_normalized(client):
     assert data["carousel"]["closing"] == {"enabled": True, "brand": "Mía", "link": ""}
     assert data["music"]["sounds"] == [{"name": "Tema", "artist": "", "active": True}]
     assert data["publishing"] == {"visibility": "self", "allow_comments": False}
-    assert data["models"] == {"writer": "opus", "browser": "sonnet", "claude_profile": ""}
+    assert data["models"] == {"writer": "opus", "browser": "sonnet", "designer": "opus", "claude_profile": ""}
     config = store.load_config()
     assert config["worm"]["metrics_every_hours"] == 6 and config["worm"]["times"]  # the knobs weren't touched
     assert client.put("/api/settings", json={"music": {"mp3": "no-existe.mp3"}}).status_code == 422
@@ -290,6 +290,31 @@ def test_a_post_to_review_goes_back_to_the_queue(client, monkeypatch):
     assert client.post("/api/posts/no-existe/mark-error").status_code == 404
 
 
+def test_publish_now_starts_publishing_without_waiting_for_a_time(client, monkeypatch):
+    post = made_post()
+    started = []
+    monkeypatch.setattr(jobs, "start", lambda kind, *a: started.append((kind, *a)))
+    data = client.post(f"/api/posts/{post['id']}/publish-now").json()
+    assert data["status"] == "publicando" and started == [("publish", post["id"])]
+    assert worm.recent(1)[0]["message"] == "Me pediste subir ya «Cocinas chicas»"
+    # Only one at a time, and never one that is already going out.
+    other = made_post("Baños chicos")
+    assert client.post(f"/api/posts/{other['id']}/publish-now").status_code == 409
+    assert client.post(f"/api/posts/{post['id']}/publish-now").status_code == 409
+
+
+def test_publish_now_takes_a_post_that_failed_but_not_a_draft(client, monkeypatch):
+    monkeypatch.setattr(jobs, "start", lambda kind, *a: None)
+    failed = made_post()
+    lifecycle.mark_error(failed["id"], "falló")
+    assert client.post(f"/api/posts/{failed['id']}/publish-now").json()["status"] == "publicando"
+    lifecycle.published(failed["id"], None, "ok")
+    draft = made_post("Baños chicos")
+    store.update_post(draft["id"], status="borrador", slides=[], log_message="sin render")
+    assert client.post(f"/api/posts/{draft['id']}/publish-now").status_code == 422
+    assert client.post("/api/posts/no-existe/publish-now").status_code == 404
+
+
 def test_the_claude_account_must_be_a_profile_with_a_session(client, monkeypatch):
     monkeypatch.setattr(llm, "profiles", lambda: [{"path": "C:/u/.claude-personal", "email": "yo@x.com"}])
     monkeypatch.setattr(llm, "profile_email", lambda folder: "yo@x.com")
@@ -313,3 +338,16 @@ def test_the_app_restarts_or_stops_from_the_page(client, monkeypatch):
 def test_the_browser_always_checks_for_new_code(client):
     for path in ("/", "/static/screens.js", "/api/settings"):
         assert client.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_add_a_video_of_mine_and_watch_it(client, monkeypatch, tmp_store):
+    import test_video
+    monkeypatch.setattr(store, "SOUNDS", tmp_store / "data" / "sonidos")
+    test_video.fake_video_render(monkeypatch)
+    answers = {"hook": "Salí de ahí", "phrases": [{"text": "Hacelo.", "estilo": "foco"}], "caption": "¿Y?", "hashtags": []}
+    monkeypatch.setattr(writer.llm, "ask", lambda *a, **k: answers)
+    post = client.post("/api/posts", json={"topic": "Mío", "images": ["b.jpg"], "format": "video"}).json()
+    assert post["format"] == "video" and post["deck"]["scenes"][1]["image"] == "b.jpg"
+    assert client.get(post["video"]).status_code == 200
+    assert client.get("/api/timeline").json()["queue"][0]["format"] == "video"
+    assert client.post("/api/posts", json={"topic": "x", "images": ["a.jpg"], "formato": "reel"}).status_code == 422

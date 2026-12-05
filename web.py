@@ -25,18 +25,23 @@ from pydantic import BaseModel, Field
 import automation
 import create
 import deck
+import formatos
 import jobs
 import lifecycle
 import llm
+import marca
 import photos
 import render
 import settings
 import store
+import tendencias
 import worm
 
 WEB = Path(__file__).resolve().parent / "web"
 # Posts that can be edited, written again or discarded: not while publishing, never once published.
 EDITABLE = ("borrador", "listo", "error")
+# What the Gusano screen controls (the Perillas).
+KNOBS = ("paused", "times", "days", "rumbo", "buffer")
 
 app = FastAPI(title="MediaWorm", docs_url=None, redoc_url=None)
 
@@ -71,15 +76,27 @@ class SlideText(BaseModel):
 
 
 class PostEdit(BaseModel):
-    slides: list[SlideText]
+    slides: list[SlideText] = Field(default_factory=list)
     caption: str = ""
     hashtags: list[str] | str = Field(default_factory=list)
+    content: dict | None = None  # a post of a learned formato
 
 
 class NewPost(BaseModel):
     topic: str
-    images: list[str]
+    images: list[str] = Field(default_factory=list)
     notes: str = ""
+    formato: str | None = None
+    format: str = "carrusel"  # older pages: carrusel or video (the phrases video)
+
+
+class PostSound(BaseModel):
+    name: str | None = None  # None: back to the automatic one
+    artist: str = ""
+
+
+class FormatoChange(BaseModel):
+    active: bool
 
 
 # ---------- helpers ----------
@@ -90,7 +107,10 @@ def _slide_urls(post: dict) -> list[str]:
 
 
 def _summary(post: dict, slot: datetime | None = None) -> dict:
-    return {"id": post["id"], "topic": post["topic"], "status": post["status"], "label": lifecycle.label(post),
+    formato = formatos.get(formatos.of_post(post))
+    return {"id": post["id"], "topic": post["topic"], "format": store.post_format(post),
+            "formato": formatos.of_post(post), "formato_name": formato["name"] if formato else "Formato borrado",
+            "status": post["status"], "label": lifecycle.label(post),
             "created": post["created"], "published_at": post.get("published_at"), "tiktok_url": post.get("tiktok_url"),
             "slot": slot.isoformat(timespec="minutes") if slot else None, "thumb": (_slide_urls(post) or [None])[0],
             "last_error": post.get("last_error"), "views": (post.get("metrics") or {}).get("views")}
@@ -134,7 +154,7 @@ def get_worm() -> dict:
     step = automation.next_step()
     knobs = store.load_config()["worm"]
     return {"state": now, "sentence": worm.sentence(now, step), "next": step,
-            "knobs": {k: knobs[k] for k in ("paused", "times", "days", "rumbo", "buffer")},
+            "knobs": {k: knobs[k] for k in KNOBS},
             "task_installed": _task_installed()}
 
 
@@ -155,7 +175,7 @@ def set_pause(body: Pause) -> dict:
 @app.put("/api/worm/knobs")
 def set_knobs(body: Knobs) -> dict:
     knobs = _save_worm(body.model_dump())
-    return {k: knobs[k] for k in ("paused", "times", "days", "rumbo", "buffer")}
+    return {k: knobs[k] for k in KNOBS}
 
 
 @app.get("/api/activity")
@@ -198,15 +218,92 @@ def get_post(post_id: str) -> dict:
         post = None
     if post is None:
         raise HTTPException(404, "No existe esa publicación")
-    return {**_summary(post), "deck": post["deck"], "slides": _slide_urls(post), "log": post.get("log", []),
-            "editable": post["status"] in EDITABLE}
+    stamp = (post.get("log") or [{}])[-1].get("at", "")
+    video = f"/media/videos/{post['id']}?v={stamp}" if store.post_format(post) == "video" and post.get("video") else None
+    config = store.load_config()
+    if store.post_format(post) == "video":
+        sound = {"kind": "video", "chosen": post.get("video_sound"),
+                 "now": post.get("video_sound") or _formato_sound(post, config)}
+    else:
+        chosen = post.get("tiktok_sound")
+        sound = {"kind": "tiktok", "chosen": chosen and chosen["name"],
+                 "now": (post.get("sound") or (automation.sound_for(post, config, store.list_posts()) or {}).get("name"))}
+    return {**_summary(post), "deck": post["deck"], "slides": _slide_urls(post), "video": video,
+            "log": post.get("log", []), "editable": post["status"] in EDITABLE, "sound": sound}
+
+
+def _formato_sound(post: dict, config: dict) -> str | None:
+    import render_formato
+    formato = formatos.get(formatos.of_post(post)) or {}
+    if formato.get("builtin"):
+        return config["video"]["sound"]
+    try:
+        return render_formato.sound_for(formato, config)["name"]
+    except Exception:  # noqa: BLE001 - only for showing
+        return None
+
+
+@app.get("/api/sounds")
+def get_sounds() -> dict:
+    """The sounds a post can take: for videos the files in data/sonidos, for carousels the TikTok sounds."""
+    config = store.load_config()
+    return {"video": store.list_sounds(), "tiktok": [s for s in config["music"]["sounds"]]}
+
+
+@app.put("/api/posts/{post_id}/sound")
+def set_post_sound(post_id: str, body: PostSound) -> dict:
+    """A video is rendered again with the new sound; a carousel goes out with this TikTok sound."""
+    post = _editable(post_id)
+    name = (body.name or "").strip() or None
+    if store.post_format(post) == "video":
+        if name and name not in {s["name"] for s in store.list_sounds()}:
+            raise HTTPException(422, f"No existe el sonido «{name}»")
+        post["video_sound"] = name
+        store.save_post(post)
+        try:
+            render.render_post(post_id)
+        except render.RenderError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        post["tiktok_sound"] = {"name": name, "artist": body.artist.strip()} if name else None
+        store.save_post(post)
+    said = f"le puse «{name}»" if name else "volví a la música automática"
+    worm.log(f"Cambiaste la música de «{post['topic']}»: {said}", kind="vos", post_id=post_id)
+    return get_post(post_id)
+
+
+@app.post("/api/sounds/upload")
+async def upload_sound(request: Request, name: str) -> dict:
+    """A sound for videos: the raw audio as the body, its file name in the query. Its beats are measured."""
+    import tempfile
+
+    import sonido
+    stem = store.slugify(Path(name).stem, 40)
+    suffix = Path(name).suffix.lower()
+    if not stem or suffix not in store.MUSIC_EXTENSIONS:
+        raise HTTPException(422, "Subí un MP3, M4A, WAV o AAC")
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "El archivo está vacío")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "El archivo es demasiado grande")
+    with tempfile.TemporaryDirectory() as tmp:
+        audio = Path(tmp) / f"{stem}{suffix}"
+        audio.write_bytes(data)
+        try:
+            sonido.save(audio, stem, store.SOUNDS)
+        except Exception as exc:  # noqa: BLE001 - ffmpeg can't read it
+            raise HTTPException(422, f"No pude leer ese audio: {str(exc)[:200]}") from exc
+    worm.log(f"Subiste el sonido «{stem}» para los videos", kind="vos")
+    return {"name": stem, "sounds": store.list_sounds()}
 
 
 @app.put("/api/posts/{post_id}")
 def edit_post(post_id: str, body: PostEdit) -> dict:
     post = _editable(post_id)
     try:
-        create.edit_texts(post_id, [s.model_dump() for s in body.slides], body.caption, body.hashtags)
+        create.edit_texts(post_id, [s.model_dump() for s in body.slides], body.caption, body.hashtags,
+                          content=body.content)
     except (ValueError, render.RenderError) as exc:
         raise HTTPException(422, str(exc)) from exc
     worm.log(f"Editaste los textos de «{post['topic']}»", kind="vos", post_id=post_id)
@@ -238,12 +335,16 @@ def add_post(body: NewPost) -> dict:
     topic = body.topic.strip()
     if not topic:
         raise HTTPException(422, "Escribí un tema")
+    formato = formatos.get(body.formato or ("frases" if body.format == "video" else "carrusel"))
+    if formato is None:
+        raise HTTPException(422, "No existe ese formato")
     library = {p.name for p in store.list_images()}
     missing = [n for n in body.images if n not in library]
-    if not body.images or missing:
+    needs_pictures = formato.get("builtin") or formato["images"]["count"] > 0
+    if (needs_pictures and not body.images) or missing:
         raise HTTPException(422, "Elegí fotos de la biblioteca" + (f" (no están: {', '.join(missing)})" if missing else ""))
     try:
-        post = create.create(topic, body.images, body.notes.strip(), log_message="Metido a mano")
+        post = create.create(topic, body.images, body.notes.strip(), log_message="Metido a mano", formato=formato["id"])
     except (ValueError, llm.LLMError, render.RenderError) as exc:
         raise HTTPException(422, str(exc)) from exc
     worm.log(f"Metiste «{topic}» en la cola", kind="vos", post_id=post["id"])
@@ -260,6 +361,27 @@ def requeue_post(post_id: str) -> dict:
     except (render.RenderError, lifecycle.TransitionError) as exc:
         raise HTTPException(422, str(exc)) from exc
     worm.log(f"Volviste a poner «{post['topic']}» en la cola", kind="vos", post_id=post_id)
+    return get_post(post_id)
+
+
+@app.post("/api/posts/{post_id}/publish-now")
+def publish_now(post_id: str) -> dict:
+    """«Subir ahora»: publishes this post right away, without waiting for a publishing time (even with the worm
+    paused). A post that failed before first checks in TikTok Studio that it didn't already go out."""
+    post = _editable(post_id)
+    if post["status"] == "borrador" or not post.get("slides"):
+        raise HTTPException(422, "Todavía no está renderizado: rehacelo o volvelo a la cola primero")
+    if jobs.running("publish") or lifecycle.publishing(store.list_posts()):
+        raise HTTPException(409, "Ya hay una publicación en curso: esperá a que termine")
+    config = store.load_config()
+    lifecycle.start_publishing(post_id, sound=automation.sound_for(post, config, store.list_posts()),
+                               reason="Subir ahora, a mano")
+    try:
+        jobs.start("publish", post_id)
+    except (jobs.JobBusy, OSError) as exc:
+        lifecycle.publish_failed(post_id, f"No arrancó la publicación: {exc}")
+        raise HTTPException(409, str(exc)) from exc
+    worm.log(f"Me pediste subir ya «{post['topic']}»", kind="vos", post_id=post_id)
     return get_post(post_id)
 
 
@@ -426,8 +548,7 @@ def delete_image(name: str) -> dict:
     """A picture a post still waiting to go out uses can't be deleted (its slides would be lost if it's redone)."""
     if name not in {p.name for p in store.list_images()}:
         raise HTTPException(404, "No existe esa foto")
-    waiting = [p for p in store.list_posts() if p["status"] != "publicado"
-               and name in {s.get("image") for s in p["deck"].get("slides", [])}]
+    waiting = [p for p in store.list_posts() if p["status"] != "publicado" and name in photos.usage([p])]
     if waiting:
         raise HTTPException(409, f"La usa «{waiting[0]['topic']}», que todavía no salió: descartalo primero")
     store.delete_file(store.IMAGES, name)
@@ -483,6 +604,98 @@ def sync_boards() -> dict:
     return get_photos()
 
 
+# ---------- formatos ----------
+
+def _formato_view(formato: dict, used: dict[str, list[str]]) -> dict:
+    stamp = formato.get("created") or ""
+    previews = [f"/media/formatos/{formato['id']}/{p.name}?v={stamp}" for p in formatos.preview_files(formato["id"])]
+    keys = ("id", "name", "builtin", "kind", "size", "description", "idea", "active", "retired", "reference",
+            "created", "sound")
+    return {**{k: formato.get(k) for k in keys}, "uses": len(used.get(formato["id"], [])),
+            "last_used": (used.get(formato["id"]) or [None])[0], "previews": previews,
+            "images": (formato.get("images") or {}).get("count")}
+
+
+@app.get("/api/formatos")
+def get_formatos() -> dict:
+    """Every formato (built-in, then learned newest first), which one goes next, and how the hunting goes."""
+    config = store.load_config()
+    posts = store.list_posts()
+    used = formatos.uses(posts)
+    all_formatos = formatos.load_all()
+    state = tendencias.load_state()
+    job = jobs.status("hunt")
+    return {"formatos": [_formato_view(f, used) for f in all_formatos],
+            "next": formatos.next_formato(all_formatos, posts)["id"],
+            "trends": {"enabled": config["trends"]["enabled"], "last_hunt": state.get("last_hunt"),
+                       "last_try": state.get("last_try"), "seen": len(state["seen"]),
+                       "job": {k: job.get(k) for k in ("state", "started", "finished", "message")}}}
+
+
+@app.put("/api/formatos/{formato_id}")
+def change_formato(formato_id: str, body: FormatoChange) -> dict:
+    try:
+        formato = formatos.set_active(formato_id, body.active, None if body.active else "Lo apagaste a mano")
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    worm.log(f"{'Prendiste' if body.active else 'Apagaste'} el formato «{formato['name']}»", kind="vos")
+    return get_formatos()
+
+
+@app.delete("/api/formatos/{formato_id}")
+def delete_formato(formato_id: str) -> dict:
+    formato = formatos.get(formato_id)
+    if formato is None:
+        raise HTTPException(404, "No existe ese formato")
+    waiting = [p for p in store.list_posts() if formatos.of_post(p) == formato_id and p["status"] in EDITABLE]
+    if waiting:
+        raise HTTPException(409, f"Lo usa «{waiting[0]['topic']}», que todavía no salió: descartalo primero")
+    try:
+        formatos.delete(formato_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    worm.log(f"Borraste el formato «{formato['name']}»", kind="vos")
+    return get_formatos()
+
+
+@app.post("/api/formatos/hunt")
+def hunt_now() -> dict:
+    """Claude looks on TikTok for what's hitting and tries to learn a formato, in the background (10–20 minutes)."""
+    try:
+        jobs.start("hunt")
+    except jobs.JobBusy as exc:
+        raise HTTPException(409, "Ya estoy mirando TikTok") from exc
+    except OSError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    worm.log("Me pediste mirar qué pega en TikTok", kind="vos")
+    return get_formatos()
+
+
+@app.post("/api/formatos/{formato_id}/rebrand")
+def rebrand_formato(formato_id: str) -> dict:
+    """Claude redoes the formato's plantilla with the Marca and re-renders its posts in the queue (a few minutes)."""
+    formato = formatos.get(formato_id)
+    if formato is None:
+        raise HTTPException(404, "No existe ese formato")
+    if formato.get("builtin"):
+        raise HTTPException(422, "Los formatos de fábrica ya usan la marca")
+    try:
+        jobs.start("rebrand", formato_id)
+    except jobs.JobBusy as exc:
+        raise HTTPException(409, "Ya estoy rediseñando un formato") from exc
+    except OSError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    worm.log(f"Me pediste aplicar tu marca al formato «{formato['name']}»", kind="vos")
+    return get_formatos()
+
+
+@app.get("/media/formatos/{formato_id}/{name}")
+def formato_preview(formato_id: str, name: str) -> FileResponse:
+    if formatos.get(formato_id) is None:
+        raise HTTPException(404)
+    return _file(formatos.folder(formato_id) / "prueba", name)
+
+
 # ---------- settings ----------
 
 class Closing(BaseModel):
@@ -529,7 +742,44 @@ class Publishing(BaseModel):
 class Models(BaseModel):
     writer: str | None = None
     browser: str | None = None
+    designer: str | None = None
     claude_profile: str | None = None
+
+
+class Trends(BaseModel):
+    enabled: bool | None = None
+    every_days: float | None = Field(None, gt=0)
+    watch: list[str] | str | None = None
+    period: str | None = None
+    min_views: int | None = Field(None, ge=0)
+    max_uses: int | None = Field(None, ge=1)
+    copy_sound: bool | None = None
+
+
+class BrandColors(BaseModel):
+    background: str | None = None
+    surface: str | None = None
+    text: str | None = None
+    muted: str | None = None
+    accent: str | None = None
+    accent_light: str | None = None
+
+
+class BrandFonts(BaseModel):
+    display: str | None = None
+    text: str | None = None
+    mono: str | None = None
+
+
+class Brand(BaseModel):
+    colors: BrandColors | None = None
+    fonts: BrandFonts | None = None
+    wordmark_accent: str | None = None
+    guide: str | None = None
+
+
+class VideoSettings(BaseModel):
+    sound: str | None = None
 
 
 class Rhythm(BaseModel):
@@ -544,14 +794,19 @@ class Settings(BaseModel):
     publishing: Publishing | None = None
     models: Models | None = None
     worm: Rhythm | None = None
+    trends: Trends | None = None
+    brand: Brand | None = None
+    video: VideoSettings | None = None
 
 
-SETTINGS = ("account", "carousel", "music", "publishing", "models")
+SETTINGS = ("account", "carousel", "music", "publishing", "models", "trends", "brand", "video")
 
 
 def _settings_view(config: dict) -> dict:
     return {**{k: config[k] for k in SETTINGS},
             "worm": {k: config["worm"][k] for k in ("pass_every_minutes", "metrics_every_hours")},
+            "logo": f"/media/marca/{config['brand']['logo']}" if marca.logo_path(config) else None,
+            "sounds": store.list_sounds(),
             "options": {"mp3": [p.name for p in store.list_music()], "max_slides": deck.LIMITS["max_slides"],
                         "min_slides": deck.LIMITS["min_slides"] + 1,
                         "profiles": llm.profiles(), "inherited_email": llm.profile_email(llm.inherited_profile())},
@@ -571,7 +826,12 @@ def set_settings(body: Settings) -> dict:
     for section, changes in body.model_dump(exclude_none=True).items():
         if section == "carousel" and "closing" in changes:
             config["carousel"]["closing"].update(changes.pop("closing"))
+        if section == "brand":
+            for part in ("colors", "fonts"):
+                config["brand"][part].update(changes.pop(part, {}))
         config[section].update(changes)
+    if config["video"]["sound"] not in {s["name"] for s in store.list_sounds()} and body.video:
+        raise HTTPException(422, f"No existe el sonido «{config['video']['sound']}»")
     mp3 = config["music"]["mp3"]
     if mp3 and mp3 not in {p.name for p in store.list_music()}:
         raise HTTPException(422, f"No existe el MP3 «{mp3}»")
@@ -587,6 +847,22 @@ def set_settings(body: Settings) -> dict:
         except RuntimeError as exc:
             raise HTTPException(500, f"Guardé, pero no pude reinstalar la tarea de Windows: {exc}") from exc
     return view
+
+
+@app.post("/api/brand/logo")
+async def upload_logo(request: Request, name: str) -> dict:
+    """The brand's logo (PNG, JPG or WEBP, square is best): the raw file as the body, its name in the query."""
+    saved = await _upload(request, marca.FOLDER, name, store.IMAGE_EXTENSIONS)
+    config = store.load_config()
+    config["brand"]["logo"] = saved
+    store.save_config(config)
+    worm.log("Cambiaste el logo de la marca", kind="vos")
+    return _settings_view(config)
+
+
+@app.get("/media/marca/{name}")
+def brand_file(name: str) -> FileResponse:
+    return _file(marca.FOLDER, name)
 
 
 @app.post("/api/music/upload")
@@ -650,6 +926,15 @@ def post_slide(post_id: str, name: str) -> FileResponse:
     except ValueError as exc:
         raise HTTPException(404) from exc
     return _file(folder, name)
+
+
+@app.get("/media/videos/{post_id}")
+def post_video(post_id: str) -> FileResponse:
+    try:
+        folder = store.post_dir(post_id)
+    except ValueError as exc:
+        raise HTTPException(404) from exc
+    return _file(folder, "video.mp4")
 
 
 @app.get("/media/imagenes/{name}")

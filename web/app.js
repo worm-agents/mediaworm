@@ -5,7 +5,7 @@ const DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 const STAGES = [["tema", "Tema"], ["fotos", "Fotos"], ["texto", "Texto"], ["slides", "Slides"]];
 const STATE_LABEL = {
   durmiendo: "Durmiendo", creando: "Creando", buscando: "Buscando fotos", publicando: "Publicando",
-  midiendo: "Midiendo", pausado: "En pausa", con_problema: "Con un problema",
+  midiendo: "Midiendo", pausado: "En pausa", con_problema: "Con un problema", investigando: "Mirando TikTok", "diseñando": "Rediseñando",
 };
 const POLL_MS = 4000;
 
@@ -118,6 +118,7 @@ function postRow(post, actions) {
     post.thumb ? el("img", { src: post.thumb, alt: "" }) : el("img", { alt: "" }),
     el("div", { class: "post-info" },
       el("strong", {}, post.topic),
+      el("span", { class: "format" }, post.formato_name || (post.format === "video" ? "Video" : "Carrusel")),
       el("span", { class: "muted" }, detail),
       post.last_error ? el("div", { class: "problem" }, post.last_error) : null),
     el("div", { class: "post-actions" }, actions));
@@ -126,6 +127,7 @@ function postRow(post, actions) {
 function queueActions(post) {
   return [
     el("button", { class: "secondary", onclick: () => openPost(post.id) }, "Ver / editar"),
+    publishNowButton(post),
     el("button", { class: "secondary", onclick: (e) => redo(post, e.target) }, "Rehacer"),
     el("button", { class: "danger", onclick: () => discard(post) }, "Descartar"),
   ];
@@ -163,8 +165,17 @@ function reviewActions(post) {
     el("button", { class: "secondary", title: "Revisá antes en TikTok Studio que no se haya publicado",
       onclick: () => postAction(post, "requeue", `¿Vuelvo a poner «${post.topic}» en la cola? Revisá antes en TikTok Studio que no haya salido.`) },
       "Volver a la cola"),
+    post.status === "error" ? publishNowButton(post) : null,
     el("button", { class: "danger", onclick: () => discard(post) }, "Descartar"),
   ];
+}
+
+function publishNowButton(post) {
+  const question = post.status === "error"
+    ? `¿Subo «${post.topic}» ya a TikTok? Antes me fijo en TikTok Studio que no haya salido.`
+    : `¿Subo «${post.topic}» ya a TikTok, sin esperar el horario?`;
+  return el("button", { class: "secondary", title: "Publicarlo ahora, sin esperar el horario",
+    onclick: () => postAction(post, "publish-now", question) }, "Subir ahora");
 }
 
 async function postAction(post, action, question) {
@@ -197,8 +208,14 @@ async function discard(post) {
 async function openPost(id) {
   const post = await api("GET", `/api/posts/${id}`);
   const body = $("post-body");
-  const slides = post.deck.slides;
-  const fields = slides.map((s, i) => {
+  const isVideo = post.format === "video";
+  const learned = post.deck.content !== undefined;  // a post of a learned formato: its content as JSON
+  const slides = learned ? [] : isVideo ? post.deck.scenes : post.deck.slides;
+  const contentField = learned
+    ? el("textarea", { id: "edit-content", class: "code", rows: 10, disabled: !post.editable },
+      JSON.stringify(post.deck.content, null, 2)) : null;
+  const fields = learned ? [el("label", { for: "edit-content" }, `Contenido (formato «${post.formato_name}»)`), contentField]
+    : isVideo ? sceneFields(slides, post.editable) : slides.map((s, i) => {
     const kind = s.type === "hook" ? "Gancho" : s.type === "cta" ? "Cierre" : `Slide ${i + 1}`;
     const inputs = s.type === "hook"
       ? [el("input", { "data-i": i, "data-k": "text", value: s.text || "", disabled: !post.editable })]
@@ -210,21 +227,26 @@ async function openPost(id) {
   const tags = el("input", { id: "edit-tags", value: (post.deck.hashtags || []).join(" "), disabled: !post.editable });
   const error = el("p", { class: "problem", hidden: true });
   const save = el("button", { onclick: async () => {
-    save.disabled = true; save.textContent = "Guardando y armando slides…";
+    save.disabled = true; save.textContent = isVideo ? "Guardando y armando el video…" : "Guardando y armando slides…";
     const edited = slides.map(() => ({}));
     body.querySelectorAll("[data-i]").forEach((f) => { edited[f.dataset.i][f.dataset.k] = f.value; });
     try {
-      await api("PUT", `/api/posts/${id}`, { slides: edited, caption: caption.value, hashtags: tags.value });
+      const content = learned ? JSON.parse(contentField.value) : undefined;
+      await api("PUT", `/api/posts/${id}`, { slides: edited, caption: caption.value, hashtags: tags.value, content });
       $("post-dialog").close(); refresh();
     } catch (err) {
       error.hidden = false; error.textContent = err.message;
       save.disabled = false; save.textContent = "Guardar cambios";
     }
   } }, "Guardar cambios");
+  const music = post.editable ? await soundPicker(post) : null;
   body.replaceChildren(...[
     el("h2", {}, post.topic),
     el("p", { class: "muted" }, post.slot ? `Sale ${when(post.slot)}` : post.label),
-    el("div", { class: "slides" }, post.slides.map((src) => el("img", { src, alt: "" }))),
+    isVideo && post.video
+      ? el("video", { class: "video", src: post.video, controls: true, playsinline: true })
+      : el("div", { class: "slides" }, post.slides.map((src) => el("img", { src, alt: "" }))),
+    music,
     fields,
     el("label", { for: "edit-caption" }, "Descripción"), caption,
     el("label", { for: "edit-tags" }, "Hashtags"), tags,
@@ -234,6 +256,43 @@ async function openPost(id) {
   $("post-dialog").showModal();
 }
 
+// The music of one post: for a video, the sound inside it (changing it renders the video again); for a carousel,
+// the TikTok sound it goes out with.
+async function soundPicker(post) {
+  const sounds = await api("GET", "/api/sounds");
+  const isVideo = post.sound.kind === "video";
+  const names = isVideo ? sounds.video.map((s) => s.name) : sounds.tiktok.map((s) => s.name);
+  const auto = `Automática${post.sound.now && !post.sound.chosen ? ` (ahora: ${post.sound.now})` : ""}`;
+  const select = el("select", { id: "edit-sound" }, el("option", { value: "" }, auto),
+    ...names.map((n) => el("option", { value: n, selected: n === post.sound.chosen }, n)));
+  const note = el("span", { class: "muted" });
+  select.addEventListener("change", async () => {
+    select.disabled = true;
+    note.textContent = isVideo ? " Armando el video con la música nueva…" : " Guardando…";
+    try {
+      await api("PUT", `/api/posts/${post.id}/sound`, { name: select.value || null });
+      $("post-dialog").close(); refresh(); openPost(post.id);
+    } catch (err) { note.textContent = ` ${err.message}`; select.disabled = false; }
+  });
+  return [el("label", { for: "edit-sound" }, isVideo ? "Música del video" : "Sonido de TikTok"),
+    el("div", { class: "inline-form" }, select, note),
+    names.length ? null : el("p", { class: "hint" }, isVideo ? "Subí sonidos en Ajustes → Música." : "Agregá sonidos de TikTok en Ajustes → Música.")];
+}
+
+const SCENE_NAMES = { tipeado: "Gancho tipeado", frase_imagen: "Frase", cierre: "Cierre" };
+const STYLE_NAMES = { limpio: "limpio", resaltado: "resaltado", foco: "foco de luz" };
+
+function sceneFields(scenes, editable) {
+  return scenes.map((s, i) => {
+    const legend = s.type === "frase_imagen"
+      ? `${SCENE_NAMES[s.type]} ${i} · ${STYLE_NAMES[s.estilo] || s.estilo}` : SCENE_NAMES[s.type] || s.type;
+    const input = s.type === "cierre"
+      ? el("p", { class: "muted" }, "La marca de Ajustes → Marca")
+      : el("input", { "data-i": i, "data-k": "text", value: s.text || "", disabled: !editable });
+    return el("fieldset", { class: "slide-fields" }, el("legend", {}, legend), input);
+  });
+}
+
 // ---------- one of yours ----------
 
 let picked = [];
@@ -241,7 +300,9 @@ let picked = [];
 async function openMine() {
   picked = [];
   $("mine-error").hidden = true;
-  const images = await api("GET", "/api/images");
+  const [images, kinds] = await Promise.all([api("GET", "/api/images"), api("GET", "/api/formatos")]);
+  $("mine-format").replaceChildren(...kinds.formatos.filter((f) => f.active || f.builtin).map((f) =>
+    el("option", { value: f.id }, f.builtin ? f.name : `${f.name} (${f.images || 0} fotos)`)));
   const grid = $("mine-images");
   grid.replaceChildren(...images.map((img) => {
     const button = el("button", { type: "button", title: img.description || img.name, onclick: () => {
@@ -271,7 +332,8 @@ async function submitMine(event) {
   const submit = $("mine-submit");
   submit.disabled = true; submit.textContent = "Armándolo… (tarda un minuto)";
   try {
-    await api("POST", "/api/posts", { topic: $("mine-topic").value, notes: $("mine-notes").value, images: picked });
+    await api("POST", "/api/posts", { topic: $("mine-topic").value, notes: $("mine-notes").value, images: picked,
+                                      formato: $("mine-format").value });
     $("mine-dialog").close();
     $("mine-form").reset();
     refresh();
@@ -305,7 +367,7 @@ $("mine-form").addEventListener("submit", submitMine);
 
 // ---------- tabs ----------
 
-const TABS = ["gusano", "resultados", "fotos", "ajustes"];
+const TABS = ["gusano", "formatos", "resultados", "fotos", "ajustes"];
 const onShow = {};  // tab → what to load when it's shown (screens.js fills it)
 let tab = "gusano";
 

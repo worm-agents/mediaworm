@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MediaWorm</title>
   <link rel="icon" href="/static/mediaworm.svg">
-  <link rel="stylesheet" href="/static/app.css?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
   <nav class="tabs">
     <span class="brand">🪱 MediaWorm</span>
     <a href="#gusano" data-tab="gusano" class="active">Gusano</a>
+    <a href="#formatos" data-tab="formatos">Formatos</a>
     <a href="#resultados" data-tab="resultados">Resultados</a>
     <a href="#fotos" data-tab="fotos">Fotos</a>
     <a href="#ajustes" data-tab="ajustes">Ajustes</a>
@@ -77,6 +78,29 @@
         <section class="card">
           <h2>Lo que hice</h2>
           <ul id="activity" class="activity"></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <main id="screen-formatos" class="screen" hidden>
+    <div class="columns">
+      <div class="col-main">
+        <section class="card">
+          <div class="card-head">
+            <h2>Formatos</h2>
+            <button id="hunt-now">Buscar tendencias ahora</button>
+          </div>
+          <p class="muted">Los posts salen en estos formatos, por turnos. Un formato nuevo sale primero, mientras la tendencia está viva; uno aprendido se retira solo después de unos usos (lo podés volver a prender).</p>
+          <p id="hunt-status" class="muted"></p>
+          <div id="formatos" class="formatos"></div>
+        </section>
+      </div>
+      <div class="col-side">
+        <section class="card">
+          <h2>Cómo aprendo formatos</h2>
+          <p class="muted">Cada tanto miro TikTok con tu Chrome: tus búsquedas y cuentas, o las que elijo por el nicho. De los videos que más pegan, me quedo con los que puedo hacer (texto, fotos, animación; no gente hablando a cámara), bajo el video, miro sus cuadros y diseño un formato propio inspirado en él, con su música si conviene. Lo pruebo, lo reviso y lo meto en la rotación.</p>
+          <p class="muted">Se configura en Ajustes → Tendencias.</p>
         </section>
       </div>
     </div>
@@ -192,8 +216,60 @@
             <select id="s-mp3" data-path="music.mp3"></select>
             <label class="button secondary">Subir<input id="upload-mp3" type="file" accept=".mp3,.m4a,.wav,.aac" hidden></label>
           </div>
+          <label for="s-video-sound">Sonido de los videos <span class="muted">(el que va adentro del video; cada post puede cambiarlo en Ver / editar)</span></label>
+          <div class="inline-form">
+            <select id="s-video-sound" data-path="video.sound"></select>
+            <label class="button secondary">Subir<input id="upload-sound" type="file" accept=".mp3,.m4a,.wav,.aac" hidden></label>
+          </div>
           <label for="s-seconds">Segundos por slide <span class="muted">(video con MP3)</span></label>
           <input id="s-seconds" data-path="music.seconds_per_slide" type="number" min="1" max="10" step="0.5">
+        </section>
+
+        <section class="card">
+          <h2>Marca</h2>
+          <p class="hint">Todos los formatos la usan en lo que es de la marca: el cierre, el logo, los acentos.</p>
+          <label>Logo <span class="muted">(cuadrado, PNG)</span></label>
+          <div class="inline-form">
+            <img id="brand-logo" class="brand-logo" alt="" hidden>
+            <label class="button secondary">Cambiar<input id="upload-logo" type="file" accept=".png,.jpg,.jpeg,.webp" hidden></label>
+          </div>
+          <label>Colores</label>
+          <div class="colors">
+            <label class="color"><input type="color" id="s-c-background" data-path="brand.colors.background"> Fondo</label>
+            <label class="color"><input type="color" id="s-c-surface" data-path="brand.colors.surface"> Tarjetas</label>
+            <label class="color"><input type="color" id="s-c-text" data-path="brand.colors.text"> Texto</label>
+            <label class="color"><input type="color" id="s-c-muted" data-path="brand.colors.muted"> Texto suave</label>
+            <label class="color"><input type="color" id="s-c-accent" data-path="brand.colors.accent"> Acento</label>
+            <label class="color"><input type="color" id="s-c-accent_light" data-path="brand.colors.accent_light"> Acento claro</label>
+          </div>
+          <label for="s-f-display">Tipografía de títulos <span class="muted">(de Google Fonts)</span></label>
+          <input id="s-f-display" data-path="brand.fonts.display" placeholder="Bebas Neue">
+          <label for="s-f-text">Tipografía de texto</label>
+          <input id="s-f-text" data-path="brand.fonts.text" placeholder="Inter">
+          <label for="s-f-mono">Tipografía de detalles <span class="muted">(el link, datos)</span></label>
+          <input id="s-f-mono" data-path="brand.fonts.mono" placeholder="JetBrains Mono">
+          <label for="s-wordmark">Parte del nombre en el acento <span class="muted">(«prime» en lifeprime)</span></label>
+          <input id="s-wordmark" data-path="brand.wordmark_accent">
+          <label for="s-guide">Guía de la marca <span class="muted">(cómo se usa, en palabras, para Claude)</span></label>
+          <textarea id="s-guide" data-path="brand.guide" rows="5"></textarea>
+          <p class="hint">El nombre y el link salen de Carrusel → Marca. Los formatos aprendidos antes de cambiar la marca se actualizan con «Aplicar la marca» en Formatos.</p>
+        </section>
+
+        <section class="card">
+          <h2>Tendencias</h2>
+          <label class="check"><input id="s-trends" data-path="trends.enabled" type="checkbox"> Buscar en TikTok videos que pegan y aprender formatos nuevos</label>
+          <label for="s-trend-days">Cada cuántos días</label>
+          <input id="s-trend-days" data-path="trends.every_days" type="number" min="0.5" max="60" step="0.5">
+          <label for="s-watch">Qué mirar <span class="muted">(una por línea: búsquedas, #hashtags o @cuentas, como apps parecidas a la tuya; vacío = elijo yo por el nicho)</span></label>
+          <textarea id="s-watch" data-path="trends.watch" data-lines="1" rows="4" placeholder="estoicismo&#10;disciplina hábitos&#10;@cuentadeunaapp"></textarea>
+          <label for="s-period">Videos de</label>
+          <select id="s-period" data-path="trends.period"><option value="semana">La última semana</option><option value="mes">El último mes</option><option value="3meses">Los últimos 3 meses</option><option value="6meses">Los últimos 6 meses</option><option value="todo">Cualquier fecha</option></select>
+          <label for="s-min-views">Vistas mínimas</label>
+          <input id="s-min-views" data-path="trends.min_views" type="number" min="0" step="10000">
+          <label for="s-max-uses">Posts por formato aprendido <span class="muted">(después lo retiro)</span></label>
+          <input id="s-max-uses" data-path="trends.max_uses" type="number" min="1" max="50">
+          <label class="check"><input id="s-copy-sound" data-path="trends.copy_sound" type="checkbox"> Usar la música del video original cuando conviene</label>
+          <p class="hint">Si TikTok detecta el audio como de otra cuenta, puede silenciar el video.</p>
         </section>
 
         <section class="card">
@@ -208,6 +284,8 @@
           <select id="s-writer" data-path="models.writer"><option>haiku</option><option>sonnet</option><option>opus</option></select>
           <label for="s-browser">Modelo para Chrome</label>
           <select id="s-browser" data-path="models.browser"><option>haiku</option><option>sonnet</option><option>opus</option></select>
+          <label for="s-designer">Modelo para diseñar formatos</label>
+          <select id="s-designer" data-path="models.designer"><option>haiku</option><option>sonnet</option><option>opus</option></select>
           <h2 class="spaced">Ritmo</h2>
           <label for="s-pass">Pasada cada <span class="muted">(minutos)</span></label>
           <input id="s-pass" data-path="worm.pass_every_minutes" type="number" min="1" max="1440">
@@ -242,16 +320,18 @@
     <form id="mine-form">
       <label for="mine-topic">Tema</label>
       <input id="mine-topic" required maxlength="90">
+      <label for="mine-format">Formato</label>
+      <select id="mine-format"></select>
       <label for="mine-notes">Enfoque <span class="muted">(opcional)</span></label>
       <input id="mine-notes">
-      <label>Fotos <span class="muted">(tocalas en el orden de los slides)</span></label>
+      <label>Fotos <span class="muted">(tocalas en el orden de los slides o las frases)</span></label>
       <div id="mine-images" class="picker"></div>
       <p id="mine-error" class="problem" hidden></p>
       <button type="submit" id="mine-submit">Armarlo y mandarlo a la cola</button>
     </form>
   </dialog>
 
-  <script src="/static/app.js?v=2"></script>
-  <script src="/static/screens.js?v=2"></script>
+  <script src="/static/app.js?v=5"></script>
+  <script src="/static/screens.js?v=5"></script>
 </body>
 </html>
